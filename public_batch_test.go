@@ -121,6 +121,16 @@ func TestPublicBatchAndIDsEliminateNPlusOneAndEnforceVisibility(t *testing.T) {
 		t.Fatal(e)
 	}
 
+	reader, ok := any(s).(interface {
+		ReviewAuthors(context.Context, []p.Principal) (map[p.Principal]p.ReviewAuthor, error)
+	})
+	if !ok {
+		t.Fatal("missing batch review author port")
+	}
+	authors, e := reader.ReviewAuthors(ctx, []p.Principal{alice, bob, pending, closed, missing})
+	if e != nil || len(authors) != 4 || authors[alice].Nickname != "Alice" || authors[bob].Department || !authors[closed].Closed || authors[closed].Nickname != "" || authors[pending].Closed {
+		t.Fatalf("invalid active or closed author facts: rows=%d err=%v", len(authors), e)
+	}
 	facts := &batchPublicFactsProvider{
 		byOwner: map[p.Principal][]p.Affiliation{
 			alice: {{SchoolID: "buaa", SchoolName: "BUAA", Department: "CS", Grade: "2024", Badge: "student"}},
