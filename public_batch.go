@@ -202,3 +202,31 @@ func (s *Service) PublicByIDs(ctx context.Context, ids []string) (map[string]Pub
 	}
 	return out, nil
 }
+
+// ReviewAuthor contains only the fields used for review attribution and
+// department disclosure. Closed accounts carry no profile values.
+type ReviewAuthor struct {
+	Nickname           string
+	Revision           int64
+	Department, Closed bool
+}
+
+func (s *Service) ReviewAuthors(ctx context.Context, owners []Principal) (map[Principal]ReviewAuthor, error) {
+	if len(owners) > 100 {
+		return nil, ErrInput
+	}
+	for _, owner := range owners {
+		if !owner.Valid() {
+			return nil, ErrInput
+		}
+	}
+	reader, ok := s.repo.(interface {
+		ReviewAuthors(context.Context, []Principal) (map[Principal]ReviewAuthor, error)
+	})
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	work, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return reader.ReviewAuthors(work, owners)
+}
