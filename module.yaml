@@ -87,6 +87,7 @@ scenario_tests:
     - retention_test.go#TestRetentionCleanupIdempotencyAndCompletedClosures
   IQ-02:
     - information_test.go#TestInformationProfileScopeAndSelection
+    - information_test.go#TestInformationProfileReadsFieldsAndChangeTimeFromOneSnapshot
     - account_state_query_test.go#TestAccountStateIsolationClosureErasureAndInformationQuery
     - indexes_pagination_test.go#TestIndexesChronologicalClosurePaginationAndErrorMapping
     - validation_boundary_test.go#TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety

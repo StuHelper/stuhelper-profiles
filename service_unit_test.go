@@ -107,8 +107,14 @@ func (m *memoryRepo) Update(_ context.Context, who p.Principal, _ string, in p.U
 	return cur, nil
 }
 
-func (m *memoryRepo) InformationChangedAt(_ context.Context, _ p.Principal) (time.Time, error) {
-	return m.changedAt, nil
+func (m *memoryRepo) InformationProfile(_ context.Context, who p.Principal) (p.Profile, string, time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.profiles[who]
+	if !ok {
+		return p.Profile{}, "", time.Time{}, p.ErrNotFound
+	}
+	return v, m.states[who], m.changedAt, nil
 }
 
 func (m *memoryRepo) AccountState(_ context.Context, who p.Principal) (string, error) {

@@ -28,39 +28,18 @@ func (s *Service) Query(ctx context.Context, p Principal, q Query) ([]Record, er
 	} else if e != nil {
 		return nil, e
 	}
-	var profile Profile
-	accountState := "active"
-	var changedAt time.Time
-	if infoRepo, ok := s.repo.(interface {
+	repo, ok := s.repo.(interface {
 		InformationProfile(context.Context, Principal) (Profile, string, time.Time, error)
-	}); ok {
-		var e error
-		profile, accountState, changedAt, e = infoRepo.InformationProfile(ctx, target)
-		if errors.Is(e, ErrNotFound) {
-			return []Record{}, nil
-		}
-		if e != nil {
-			return nil, ErrUnavailable
-		}
-	} else {
-		var e error
-		profile, e = s.repo.Get(ctx, target)
-		if errors.Is(e, ErrNotFound) {
-			return []Record{}, nil
-		}
-		if e != nil {
-			return nil, ErrUnavailable
-		}
-		reader, ok := s.repo.(interface {
-			InformationChangedAt(context.Context, Principal) (time.Time, error)
-		})
-		if !ok {
-			return nil, ErrUnavailable
-		}
-		changedAt, e = reader.InformationChangedAt(ctx, target)
-		if e != nil {
-			return nil, ErrUnavailable
-		}
+	})
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	profile, accountState, changedAt, err := repo.InformationProfile(ctx, target)
+	if errors.Is(err, ErrNotFound) {
+		return []Record{}, nil
+	}
+	if err != nil {
+		return nil, ErrUnavailable
 	}
 	if profile.ID <= q.After {
 		return []Record{}, nil

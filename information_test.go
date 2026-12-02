@@ -106,3 +106,99 @@ func TestInformationProfileScopeAndSelection(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestInformationProfileReadsFieldsAndChangeTimeFromOneSnapshot(t *testing.T) {
+	repo := avatarRepository(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := p.New(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Information = &informationAuthority{}
+	alice := p.Principal{Issuer: "https://issuer.invalid", Subject: "alice"}
+	admin := p.Principal{Issuer: alice.Issuer, Subject: "admin"}
+	if _, err := s.Ensure(ctx, alice, "Before update"); err != nil {
+		t.Fatal(err)
+	}
+	key := base64.RawURLEncoding.EncodeToString([]byte(alice.Issuer)) + ":" + base64.RawURLEncoding.EncodeToString([]byte(alice.Subject))
+	q := p.Query{Kind: "account", Value: key, Scope: p.Scope{School: "school"}, Purpose: "support", Limit: 1, Fields: []string{"nickname"}}
+	before, err := s.Query(ctx, admin, q)
+	if err != nil || len(before) != 1 || before[0].ChangedAt.IsZero() {
+		t.Fatalf("could not obtain baseline: %+v, err=%v", before, err)
+	}
+
+	var database string
+	if err := repo.DB.QueryRowContext(ctx, "SELECT current_database()").Scan(&database); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := sql.Open("pgx", os.Getenv("STUHELPER_PROFILES_TEST_DSN")+" dbname="+database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	writer, err := owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.ExecContext(ctx, "LOCK TABLE profiles.events IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		records []p.Record
+		err     error
+	}
+	read := make(chan result, 1)
+	go func() {
+		rows, err := s.Query(ctx, admin, q)
+		read <- result{rows, err}
+	}()
+	wait := time.NewTicker(5 * time.Millisecond)
+	defer wait.Stop()
+	for {
+		var blocked bool
+		err := writer.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database())
+			AND relation='profiles.events'::regclass AND mode='AccessShareLock' AND NOT granted)`).Scan(&blocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case got := <-read:
+			t.Fatalf("read completed before reaching the events table: %+v", got)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-wait.C:
+		}
+	}
+	// Both facts are committed together while the reader is waiting on events.
+	updatedAt := before[0].ChangedAt.Add(time.Second)
+	if _, err := writer.ExecContext(ctx, "UPDATE profiles.profiles SET nickname='After update',revision=2 WHERE issuer=$1 AND subject=$2", alice.Issuer, alice.Subject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.ExecContext(ctx, "INSERT INTO profiles.events(issuer,subject,revision,kind,created_at) VALUES($1,$2,2,'updated',$3)", alice.Issuer, alice.Subject, updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-read
+	if got.err != nil || len(got.records) != 1 || len(got.records[0].Fields) != 1 {
+		t.Fatalf("concurrent query: %+v, err=%v", got.records, got.err)
+	}
+	record := got.records[0]
+	nickname := record.Fields[0].Value
+	if !(nickname == "Before update" && record.ChangedAt.Equal(before[0].ChangedAt) ||
+		nickname == "After update" && record.ChangedAt.Equal(updatedAt)) {
+		t.Fatalf("profile nickname %q and change time %s came from different snapshots", nickname, record.ChangedAt)
+	}
+	after, err := s.Query(ctx, admin, q)
+	if err != nil || len(after) != 1 || len(after[0].Fields) != 1 || after[0].Fields[0].Value != "After update" || !after[0].ChangedAt.Equal(updatedAt) {
+		t.Fatalf("subsequent query did not read the committed update: %+v, err=%v", after, err)
+	}
+}
