@@ -12,7 +12,7 @@ import (
 
 var (
 	validClosureStates   = []string{"cooling", "cancelled", "awaiting_assets", "processing", "closed"}
-	validClosureBlockers = []string{"assets_unavailable", "assets_pending", "sessions_unavailable", "authorizations_unavailable", "content_unavailable", "storage_draining", "background_processing"}
+	validClosureBlockers = []string{"assets_unavailable", "assets_pending", "sessions_unavailable", "authorizations_unavailable", "content_unavailable", "storage_draining", closureBackgroundProcessing}
 )
 
 type ClosureFilter struct {
@@ -86,16 +86,6 @@ func decodeClosureEventCursor(cursor string) (time.Time, int64, bool) {
 	return time.Unix(0, nanos).UTC(), id, true
 }
 
-func (s *Service) authorizeClosureAudit(ctx context.Context, p Principal) error {
-	if !p.Valid() || s.ClosureAuthority == nil {
-		return ErrForbidden
-	}
-	if auditAuth, ok := s.ClosureAuthority.(ClosureAuditAuthority); ok {
-		return auditAuth.AuthorizeClosureAudit(ctx, p)
-	}
-	return s.ClosureAuthority.AuthorizeClosure(ctx, p)
-}
-
 func (s *Service) QueryClosures(ctx context.Context, p Principal, filter ClosureFilter) (ClosurePage, error) {
 	if e := s.authorizeClosure(ctx, p); e != nil {
 		return ClosurePage{}, e
@@ -122,9 +112,12 @@ func (s *Service) QueryClosures(ctx context.Context, p Principal, filter Closure
 }
 
 // ListClosureEvents returns read-only closure audit records ordered newest-first
-// for platform operation log aggregation without exposing target SSO identities.
+// without exposing shared SSO identifiers in its JSON response.
 func (s *Service) ListClosureEvents(ctx context.Context, p Principal, filter ClosureEventFilter) (ClosureEventPage, error) {
-	if e := s.authorizeClosureAudit(ctx, p); e != nil {
+	if !p.Valid() || s.ClosureAuditAuthority == nil {
+		return ClosureEventPage{}, ErrForbidden
+	}
+	if e := s.ClosureAuditAuthority.AuthorizeClosureAudit(ctx, p); e != nil {
 		return ClosureEventPage{}, e
 	}
 	if filter.Limit < 1 || filter.Limit > 100 {

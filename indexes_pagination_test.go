@@ -133,21 +133,20 @@ func TestIndexesChronologicalClosurePaginationAndErrorMapping(t *testing.T) {
 		}
 	}
 	insertClosure("user1", firstID, t1)
-	page1, err := svc.ListClosures(ctx, admin, "", 1)
-	if err != nil || len(page1) != 1 || page1[0].ID != firstID {
+	page1, err := svc.QueryClosures(ctx, admin, p.ClosureFilter{Limit: 1})
+	if err != nil || len(page1.Items) != 1 || page1.Items[0].ID != firstID {
 		t.Fatalf("expected first closure %s on page 1, got %v err=%v", firstID, page1, err)
 	}
 	// New arrival gets a smaller UUIDv4 after page 1 was read.
 	insertClosure("user2", secondID, t2)
-	page2, err := svc.ListClosures(ctx, admin, page1[0].ID, 1)
-	if err != nil || len(page2) != 1 || page2[0].ID != secondID {
-		t.Fatalf("new arrival %s missed after cursor %s: got %v err=%v", secondID, page1[0].ID, page2, err)
+	page2, err := svc.QueryClosures(ctx, admin, p.ClosureFilter{After: page1.Items[0].ID, Limit: 1})
+	if err != nil || len(page2.Items) != 1 || page2.Items[0].ID != secondID {
+		t.Fatalf("new arrival %s missed after cursor %s: got %v err=%v", secondID, page1.Items[0].ID, page2, err)
 	}
 
-	// A-07.2: Uppercase UUID cursors must be rejected with ErrInput in both ListClosures and Service.Query.
 	upperCursor := "A0000000-0000-4000-8000-000000000000"
-	if _, err = svc.ListClosures(ctx, admin, upperCursor, 10); !errors.Is(err, p.ErrInput) {
-		t.Fatalf("expected ErrInput for uppercase ListClosures cursor, got %v", err)
+	if _, err = svc.QueryClosures(ctx, admin, p.ClosureFilter{After: upperCursor, Limit: 10}); !errors.Is(err, p.ErrInput) {
+		t.Fatalf("expected ErrInput for uppercase closure cursor, got %v", err)
 	}
 	u1Key := base64.RawURLEncoding.EncodeToString([]byte(issuer)) + ":" + base64.RawURLEncoding.EncodeToString([]byte("user1"))
 	if _, err = svc.Query(ctx, admin, p.Query{
@@ -167,7 +166,7 @@ func TestIndexesChronologicalClosurePaginationAndErrorMapping(t *testing.T) {
 	}
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
-	if items, err := repo.Closures(canceledCtx, "", 10); !errors.Is(err, p.ErrUnavailable) || items != nil {
-		t.Fatalf("expected (nil, ErrUnavailable) on failed Closures query, got items=%v err=%v", items, err)
+	if page, err := repo.QueryClosures(canceledCtx, p.ClosureFilter{Limit: 10}, t2); !errors.Is(err, p.ErrUnavailable) || page.Items != nil {
+		t.Fatalf("expected an empty page and ErrUnavailable on failed query, got page=%v err=%v", page, err)
 	}
 }

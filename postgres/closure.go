@@ -69,10 +69,6 @@ func (r *Repository) CurrentClosure(ctx context.Context, who p.Principal) (p.Clo
 	v, e := closureScan(r.DB.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE issuer=$1 AND subject=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, who.Issuer, who.Subject))
 	return v.Closure, e
 }
-func (r *Repository) Closures(ctx context.Context, after string, limit int) ([]p.Closure, error) {
-	page, e := r.QueryClosures(ctx, p.ClosureFilter{After: after, Limit: limit}, time.Now().UTC())
-	return page.Items, e
-}
 
 // AcquireClosureStep returns a lease token or the current record when a peer owns the lease.
 func (r *Repository) AcquireClosureStep(ctx context.Context, id string, ttl time.Duration) (p.ClosureRecord, string, error) {
@@ -282,10 +278,6 @@ func (r *Repository) AdvanceClosureBy(ctx context.Context, actor p.Principal, id
 	return r.AdvanceClosureByWithReasons(ctx, actor, id, step, blocker, nil, skipped, now)
 }
 
-func (r *Repository) AdvanceClosureWithReasons(ctx context.Context, id string, step int, blocker string, pendingReasons, skipped []string, now time.Time) (p.Closure, error) {
-	return r.AdvanceClosureByWithReasons(ctx, p.Principal{}, id, step, blocker, pendingReasons, skipped, now)
-}
-
 func (r *Repository) AdvanceClosureByWithReasons(ctx context.Context, actor p.Principal, id string, step int, blocker string, pendingReasons, skipped []string, now time.Time) (p.Closure, error) {
 	return r.advanceClosure(ctx, actor, id, "", step, blocker, pendingReasons, skipped, now)
 }
@@ -346,7 +338,12 @@ func (r *Repository) advanceClosure(ctx context.Context, actor p.Principal, id, 
 	if step < 0 || step >= len(steps) {
 		return out, p.ErrInput
 	}
-	allowed := [][]string{{"billing"}, {}, {"open-platform", "storage", "storage-contribution"}, {"reviews", "resources", "favorites", "qq-binding", "verification"}}
+	allowed := [][]string{
+		{"billing"},
+		{},
+		{"open-platform", "storage", "storage-contribution"},
+		{"reviews", "resources", "favorites", "qq-binding", "verification", "legal", "notifications"},
+	}
 	for _, name := range skipped {
 		if !slices.Contains(allowed[step], name) {
 			return out, p.ErrInput

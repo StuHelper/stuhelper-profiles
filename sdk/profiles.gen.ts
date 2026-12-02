@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/profiles/admin/closures/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Requires profiles.closure.audit.read. Events expose application identifiers and sanitized state, excluding shared SSO identifiers. */
+        get: operations["listClosureAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -263,7 +280,7 @@ export interface components {
              */
             profile_id: string;
             /** @description 经持久安装记录确认从未安装并跳过的模块。缺失或未知记录不能跳过。 */
-            skipped_modules?: ("billing" | "open-platform" | "storage" | "storage-contribution" | "reviews" | "resources" | "favorites" | "qq-binding" | "verification")[];
+            skipped_modules?: ("billing" | "open-platform" | "storage" | "storage-contribution" | "reviews" | "resources" | "favorites" | "qq-binding" | "verification" | "legal" | "notifications")[];
             /** @description Sanitized asset settlement blockers when blocker is assets_pending; never includes balances or payment payloads. */
             pending_reasons?: ("ivory_balance_remaining" | "refund_in_progress" | "payment_pending_reconciliation")[];
         };
@@ -280,6 +297,26 @@ export interface components {
              * Format: uuid
              * @description Exclusive cursor for the next page ordered by (created_at ASC, id ASC).
              */
+            next_cursor?: string;
+        };
+        ClosureAuditEvent: {
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: uuid
+             * @description Canonical lowercase closure UUID.
+             */
+            closure_id: string;
+            /** Format: uuid */
+            profile_id?: string;
+            action: string;
+            blocker?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ClosureEventPage: {
+            items: components["schemas"]["ClosureAuditEvent"][];
+            /** @description Opaque exclusive cursor ordered by (created_at DESC, id DESC). */
             next_cursor?: string;
         };
         /** @description 群名片用途逐字段许可，默认全部拒绝；所有字段必须提供。 */
@@ -1101,6 +1138,75 @@ export interface operations {
             };
             /** @description No matching closure */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Capacity exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listClosureAuditEvents: {
+        parameters: {
+            query?: {
+                closure_id?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Closure audit events ordered newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosureEventPage"];
+                };
+            };
+            /** @description Invalid closure filter or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Missing separate closure audit read permission */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -68,11 +68,12 @@ func (r *Repository) CheckRuntime(ctx context.Context) error {
 
 type scanner interface{ Scan(...any) error }
 
-func scanWithState(row scanner) (p.Profile, string, error) {
+func scanWithState(row scanner, extra ...any) (p.Profile, string, error) {
 	var v p.Profile
 	var state string
 	var raw, consent []byte
-	e := row.Scan(&state, &v.ID, &v.Nickname, &v.Revision, &v.Bio, &raw, &consent, &v.AvatarVersionID)
+	targets := []any{&state, &v.ID, &v.Nickname, &v.Revision, &v.Bio, &raw, &consent, &v.AvatarVersionID}
+	e := row.Scan(append(targets, extra...)...)
 	if errors.Is(e, sql.ErrNoRows) {
 		return v, "", p.ErrNotFound
 	}

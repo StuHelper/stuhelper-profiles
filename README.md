@@ -1,7 +1,7 @@
 ---
 type: index
 status: Accepted
-updated: 2026-11-22
+updated: 2026-12-02
 ---
 
 # StuHelper Profiles
@@ -48,7 +48,7 @@ profiles 按 issuer 与 subject 保存本人昵称、头像引用、简介、公
 
 `InformationAuthority` 先检查 `profiles.information-query` 入口能力，再验证目标账号在请求学校或群的范围。入口无权返回拒绝，目标越权返回空结果。授权或事实不可用时返回 `ErrUnavailable`。宿主负责按当前权限核验范围并持久记录拒绝审计。
 
-字段白名单为 `nickname`、`avatar_version_id`、`bio`、`visibility` 和 `group_card_consent`，均为业务字段。接口拒绝敏感展开。处理中或已关闭的账号标记 `Current=false`，更新时间取最近的资料事件。[信息查询规格](https://github.com/StuHelper/stuhelper/blob/develop/docs/spec/information-query.md)
+字段白名单为 `nickname`、`avatar_version_id`、`bio`、`visibility` 和 `group_card_consent`，均为业务字段。接口拒绝敏感展开。档案、账号状态和最近资料事件时间来自同一个数据库快照。处理中或已关闭的账号标记 `Current=false`。[信息查询规格](https://github.com/StuHelper/stuhelper/blob/develop/docs/spec/information-query.md)
 
 ## 业务账号注销
 
@@ -58,13 +58,15 @@ profiles 按 issuer 与 subject 保存本人昵称、头像引用、简介、公
 
 资产步骤须核对 Ivory 余额、退款和待确认支付，并原子冻结后续账务写入，清零积分与待抵扣记录。内容步骤移除公开账号关联、清理收藏与 QQ 绑定、释放头像引用，并保留公开内容本身。共享 SSO 及其他应用的账号由各自服务管理。
 
-宿主根据持久安装历史确认从未安装的模块并记录跳过原因。资产核对涉及 billing，授权撤回涉及 open-platform、storage、storage-contribution，内容处理涉及 reviews、resources、favorites、qq-binding 和 verification。已安装模块不可用或无法核实安装历史时，申请等待处理。
+宿主根据持久安装历史确认从未安装的模块并记录跳过原因。资产核对涉及 billing，授权撤回涉及 open-platform、storage、storage-contribution，内容处理涉及 reviews、resources、favorites、qq-binding、verification、legal 和 notifications。已安装模块不可用或无法核实安装历史时，申请等待处理。
 
 各外部操作按申请 ID 幂等。结果不明时先核实执行状态，再决定重试。每步凭有效租约保存结果或释放租约。已完成的步骤在调用断开时仍尝试保存。重复处理读取当前进度，记录重试和实际操作者。
 
 资产阻断用 `assets_pending` 表示，`pending_reasons` 可包括 Ivory 余额未清、退款处理中和支付待确认。完成注销后清空昵称、头像、简介与个人回执，重置展示偏好和群名片许可，并保存禁止自动重建的标记。
 
-管理列表按创建时间和 ID 升序分页，`after` 为规范小写 UUID，单页最多 100 条。`QueryClosures` 支持按 `state`、`actionable`、`blocker` 筛选并返回 `next_cursor`。`ListClosureEvents` 按最新时间返回审计事件。
+管理列表按创建时间和 ID 升序分页，`after` 为规范小写 UUID，单页最多 100 条。`QueryClosures` 支持按 `state`、`actionable`、`blocker` 筛选并返回 `next_cursor`。
+
+注销审计使用独立的 `profiles.closure.audit.read` 权限。`GET /api/v1/profiles/admin/closures/audit` 按时间和事件 ID 降序返回脱敏记录，可按注销申请 ID 筛选。
 
 `DueClosures` 为管理员列出到期及待重试的注销。宿主的 `ProcessDueClosures` 每次最多处理 100 个到期或中断的申请，复用原申请与已保存步骤。遇到异常申请仍继续分页。资产或依赖阻断留在管理队列，由有权管理员续办。
 

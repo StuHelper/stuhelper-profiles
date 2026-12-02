@@ -15,6 +15,8 @@ var ErrAssetsPending = errors.New("closure_assets_pending")
 
 const PointsPolicy = "forfeit_all_points_and_pending_deductions"
 
+const closureBackgroundProcessing = "background_processing"
+
 // Allow time for the external call and its separate persistence budget.
 const closureStepLeaseTTL = 10 * time.Second
 
@@ -34,6 +36,11 @@ type Closure struct {
 	Blocker        string     `json:"blocker"`
 	PointsPolicy   string     `json:"points_policy"`
 }
+
+func (v Closure) requiresManualProcessing() bool {
+	return v.Blocker != "" && v.Blocker != closureBackgroundProcessing
+}
+
 type ClosureRecord struct {
 	Closure Closure
 	Owner   Principal
@@ -62,7 +69,6 @@ type ClosureAuthority interface {
 type ClosureRepository interface {
 	CurrentClosure(context.Context, Principal) (Closure, error)
 	Closure(context.Context, string) (ClosureRecord, error)
-	Closures(context.Context, string, int) ([]Closure, error)
 	ChangeClosure(context.Context, Principal, string, string, string, time.Time) (Closure, error)
 	AdvanceClosure(context.Context, string, int, string, []string, time.Time) (Closure, error)
 	AccountState(context.Context, Principal) (string, error)
@@ -186,19 +192,6 @@ func (s *Service) AdminClosure(ctx context.Context, p Principal, id string) (Clo
 	v, e := r.Closure(ctx, id)
 	return v.Closure, e
 }
-func (s *Service) ListClosures(ctx context.Context, p Principal, after string, limit int) ([]Closure, error) {
-	if e := s.authorizeClosure(ctx, p); e != nil {
-		return nil, e
-	}
-	if limit < 1 || limit > 100 || (after != "" && !validUUID(after)) {
-		return nil, ErrInput
-	}
-	r, e := s.closureRepository()
-	if e != nil {
-		return nil, e
-	}
-	return r.Closures(ctx, after, limit)
-}
 
 func (s *Service) acquireClosureTurn(ctx context.Context, id string) (func(), bool, error) {
 	waited := false
@@ -262,7 +255,7 @@ func (s *Service) processClosure(ctx context.Context, p Principal, key, id strin
 		return v, e
 	}
 	v = record.Closure
-	if v.State == "closed" || ((automatic || (waitedLocal && v.Revision != initialRevision)) && v.Blocker != "") {
+	if v.State == "closed" || (v.requiresManualProcessing() && (automatic || waitedLocal && v.Revision != initialRevision)) {
 		return v, nil
 	}
 	leaser, hasLeaser := r.(closureStepLeaser)
@@ -282,7 +275,7 @@ func (s *Service) processClosure(ctx context.Context, p Principal, key, id strin
 				v = rec.Closure
 				if token != "" {
 					lease = token
-					if (automatic || (waitedPeer && v.Revision != initialRevision)) && v.Blocker != "" && v.Blocker != "background_processing" {
+					if v.requiresManualProcessing() && (automatic || waitedPeer && v.Revision != initialRevision) {
 						relCtx, cancelRel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 						_ = leaser.ReleaseClosureStep(relCtx, id, lease)
 						cancelRel()
@@ -373,7 +366,7 @@ func (s *Service) processClosure(ctx context.Context, p Principal, key, id strin
 				blocker = "storage_draining"
 			}
 			if errors.Is(err, ErrClosureProgress) {
-				blocker = "background_processing"
+				blocker = closureBackgroundProcessing
 			}
 			if name == "assets" && errors.Is(err, ErrAssetsPending) {
 				blocker = "assets_pending"
