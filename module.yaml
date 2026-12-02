@@ -81,6 +81,7 @@ scenario_tests:
   PC-13:
     - closure_completion_test.go#TestClosureCompletionSurvivesCleanupAndRestart
     - closure_due_test.go#TestProcessDueClosuresAtDeadlineResumesAfterRestartAndLeavesBlockedCasesForAdmin
+    - closure_due_test.go#TestProcessDueClosuresResumesBackgroundBatchAfterRestart
     - closure_due_test.go#TestDueClosureWorkerContinuesPastInvalidRecords
     - closure_concurrency_idempotency_test.go#TestExpiredClosureWorkerCannotAdvanceOrReleaseReplacementLease
     - retention_test.go#TestRetentionCleanupIdempotencyAndCompletedClosures

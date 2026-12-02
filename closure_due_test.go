@@ -315,3 +315,67 @@ func TestDueClosureWorkerContinuesPastInvalidRecords(t *testing.T) {
 		t.Fatalf("invalid rows starved the healthy record: %+v, %v", results, err)
 	}
 }
+
+type batchedClosureEffects struct {
+	closureEffects
+	authorizationAttempts int
+}
+
+func (f *batchedClosureEffects) RevokeAuthorizationsResult(ctx context.Context, owner p.Principal, id string) ([]string, error) {
+	f.authorizationAttempts++
+	if f.authorizationAttempts == 1 {
+		return nil, p.ErrClosureProgress
+	}
+	return f.closureEffects.RevokeAuthorizationsResult(ctx, owner, id)
+}
+
+func TestProcessDueClosuresResumesBackgroundBatchAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	repo := avatarRepository(t)
+	service, err := p.New(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx := &batchedClosureEffects{closureEffects: closureEffects{seen: map[string]bool{}, effects: map[string]int{}}}
+	service.ClosureEffects = fx
+	now := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	service.Now = func() time.Time { return now }
+	owner := p.Principal{Issuer: "https://issuer.invalid", Subject: "batched-account"}
+	if _, err := service.Ensure(ctx, owner, "Account"); err != nil {
+		t.Fatal(err)
+	}
+	request, err := service.RequestClosure(ctx, owner, "apply-for-closure", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now = request.CoolingEndsAt
+	items, err := service.ProcessDueClosures(ctx, 10)
+	if err != nil || len(items) != 1 || items[0].ID != request.ID || items[0].Blocker != "background_processing" || fx.authorizationAttempts != 1 {
+		t.Fatalf("first batch did not leave resumable work: %+v, attempts=%d, err=%v", items, fx.authorizationAttempts, err)
+	}
+	progress, err := service.OwnClosure(ctx, owner)
+	if err != nil || progress.State != "processing" || progress.Blocker != "background_processing" || !slices.Equal(progress.CompletedSteps, []string{"assets", "sessions"}) {
+		t.Fatalf("first batch did not persist the expected step: %+v, err=%v", progress, err)
+	}
+
+	restarted, err := p.New(&postgres.Repository{DB: repo.DB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.Now, restarted.ClosureEffects = service.Now, fx
+	items, err = restarted.ProcessDueClosures(ctx, 10)
+	if err != nil || len(items) != 1 || items[0].ID != request.ID || items[0].State != "closed" || fx.authorizationAttempts != 2 {
+		t.Fatalf("worker did not continue the original authorization step: %+v, attempts=%d, err=%v", items, fx.authorizationAttempts, err)
+	}
+	closed, err := restarted.OwnClosure(ctx, owner)
+	wantSteps := []string{"assets", "sessions", "authorizations", "content"}
+	if err != nil || closed.State != "closed" || closed.Blocker != "" || closed.CompletedAt == nil || !slices.Equal(closed.CompletedSteps, wantSteps) {
+		t.Fatalf("worker did not persist closure completion: %+v, err=%v", closed, err)
+	}
+	for _, step := range wantSteps {
+		if fx.effects[step] != 1 {
+			t.Fatalf("durable effect %q occurred %d times", step, fx.effects[step])
+		}
+	}
+}
