@@ -306,9 +306,6 @@ func (r *staleLocalBlockerRepo) CurrentClosure(context.Context, p.Principal) (p.
 func (r *staleLocalBlockerRepo) Closure(context.Context, string) (p.ClosureRecord, error) {
 	return p.ClosureRecord{Owner: r.owner, Closure: r.state}, nil
 }
-func (r *staleLocalBlockerRepo) Closures(context.Context, string, int) ([]p.Closure, error) {
-	return []p.Closure{r.state}, nil
-}
 func (r *staleLocalBlockerRepo) ChangeClosure(context.Context, p.Principal, string, string, string, time.Time) (p.Closure, error) {
 	return r.state, nil
 }

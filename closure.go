@@ -69,7 +69,6 @@ type ClosureAuthority interface {
 type ClosureRepository interface {
 	CurrentClosure(context.Context, Principal) (Closure, error)
 	Closure(context.Context, string) (ClosureRecord, error)
-	Closures(context.Context, string, int) ([]Closure, error)
 	ChangeClosure(context.Context, Principal, string, string, string, time.Time) (Closure, error)
 	AdvanceClosure(context.Context, string, int, string, []string, time.Time) (Closure, error)
 	AccountState(context.Context, Principal) (string, error)
@@ -192,19 +191,6 @@ func (s *Service) AdminClosure(ctx context.Context, p Principal, id string) (Clo
 	}
 	v, e := r.Closure(ctx, id)
 	return v.Closure, e
-}
-func (s *Service) ListClosures(ctx context.Context, p Principal, after string, limit int) ([]Closure, error) {
-	if e := s.authorizeClosure(ctx, p); e != nil {
-		return nil, e
-	}
-	if limit < 1 || limit > 100 || (after != "" && !validUUID(after)) {
-		return nil, ErrInput
-	}
-	r, e := s.closureRepository()
-	if e != nil {
-		return nil, e
-	}
-	return r.Closures(ctx, after, limit)
 }
 
 func (s *Service) acquireClosureTurn(ctx context.Context, id string) (func(), bool, error) {

@@ -1,5 +1,5 @@
 id: profiles
-version: 0.6.0
+version: 0.7.0
 kind: module
 api: 1
 critical: false
@@ -28,6 +28,10 @@ optional:
   - id: storage
     api: 1
   - id: storage-contribution
+    api: 1
+  - id: legal
+    api: 1
+  - id: notifications
     api: 1
 capabilities:
   - profiles.information-query

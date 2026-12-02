@@ -118,6 +118,8 @@ func (e ClosurePointsPolicy) Valid() bool {
 const (
 	Billing             ClosureSkippedModules = "billing"
 	Favorites           ClosureSkippedModules = "favorites"
+	Legal               ClosureSkippedModules = "legal"
+	Notifications       ClosureSkippedModules = "notifications"
 	OpenPlatform        ClosureSkippedModules = "open-platform"
 	QqBinding           ClosureSkippedModules = "qq-binding"
 	Resources           ClosureSkippedModules = "resources"
@@ -133,6 +135,10 @@ func (e ClosureSkippedModules) Valid() bool {
 	case Billing:
 		return true
 	case Favorites:
+		return true
+	case Legal:
+		return true
+	case Notifications:
 		return true
 	case OpenPlatform:
 		return true
@@ -334,6 +340,26 @@ type ClosureSkippedModules string
 // ClosureState defines model for Closure.State.
 type ClosureState string
 
+// ClosureAuditEvent defines model for ClosureAuditEvent.
+type ClosureAuditEvent struct {
+	Action  string  `json:"action"`
+	Blocker *string `json:"blocker,omitempty"`
+
+	// ClosureId Canonical lowercase closure UUID.
+	ClosureId openapi_types.UUID  `json:"closure_id"`
+	CreatedAt time.Time           `json:"created_at"`
+	Id        int64               `json:"id"`
+	ProfileId *openapi_types.UUID `json:"profile_id,omitempty"`
+}
+
+// ClosureEventPage defines model for ClosureEventPage.
+type ClosureEventPage struct {
+	Items []ClosureAuditEvent `json:"items"`
+
+	// NextCursor Opaque exclusive cursor ordered by (created_at DESC, id DESC).
+	NextCursor *string `json:"next_cursor,omitempty"`
+}
+
 // ClosurePage defines model for ClosurePage.
 type ClosurePage struct {
 	Items []Closure `json:"items"`
@@ -476,6 +502,13 @@ type ListClosuresParamsState string
 // ListClosuresParamsBlocker defines parameters for ListClosures.
 type ListClosuresParamsBlocker string
 
+// ListClosureAuditEventsParams defines parameters for ListClosureAuditEvents.
+type ListClosureAuditEventsParams struct {
+	ClosureId *openapi_types.UUID `form:"closure_id,omitempty" json:"closure_id,omitempty"`
+	After     *string             `form:"after,omitempty" json:"after,omitempty"`
+	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ProcessClosureParams defines parameters for ProcessClosure.
 type ProcessClosureParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
@@ -593,6 +626,11 @@ type ClientInterface interface {
 	// Application account only; shared SSO and other applications are untouched. Cancellation is allowed strictly before the seven-day deadline. Administrator processing checks current global account-closure permission, requires the deadline, and resumes persisted steps.
 	ListClosures(ctx context.Context, params *ListClosuresParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListClosureAuditEvents performs a GET /api/v1/profiles/admin/closures/audit (the `ListClosureAuditEvents` operationId) request.
+	//
+	// Requires profiles.closure.audit.read. Events expose application identifiers and sanitized state, excluding shared SSO identifiers.
+	ListClosureAuditEvents(ctx context.Context, params *ListClosureAuditEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetClosureForAdministration performs a GET /api/v1/profiles/admin/closures/{closure_id} (the `GetClosureForAdministration` operationId) request.
 	//
 	// Application account only; shared SSO and other applications are untouched. Cancellation is allowed strictly before the seven-day deadline. Administrator processing checks current global account-closure permission, requires the deadline, and resumes persisted steps.
@@ -664,6 +702,21 @@ type ClientInterface interface {
 // Application account only; shared SSO and other applications are untouched. Cancellation is allowed strictly before the seven-day deadline. Administrator processing checks current global account-closure permission, requires the deadline, and resumes persisted steps.
 func (c *Client) ListClosures(ctx context.Context, params *ListClosuresParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListClosuresRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListClosureAuditEvents performs a GET /api/v1/profiles/admin/closures/audit (the `ListClosureAuditEvents` operationId) request.
+//
+// Requires profiles.closure.audit.read. Events expose application identifiers and sanitized state, excluding shared SSO identifiers.
+func (c *Client) ListClosureAuditEvents(ctx context.Context, params *ListClosureAuditEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListClosureAuditEventsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -948,6 +1001,84 @@ func NewListClosuresRequest(server string, params *ListClosuresParams) (*http.Re
 		if params.Blocker != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "blocker", *params.Blocker, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListClosureAuditEventsRequest constructs an http.Request for the ListClosureAuditEvents method
+func NewListClosureAuditEventsRequest(server string, params *ListClosureAuditEventsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/admin/closures/audit")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ClosureId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "closure_id", *params.ClosureId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -1467,6 +1598,13 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	ListClosuresWithResponse(ctx context.Context, params *ListClosuresParams, reqEditors ...RequestEditorFn) (*ListClosuresResponse, error)
 
+	// ListClosureAuditEventsWithResponse performs a GET /api/v1/profiles/admin/closures/audit (the `ListClosureAuditEvents` operationId) request.
+	//
+	// Requires profiles.closure.audit.read. Events expose application identifiers and sanitized state, excluding shared SSO identifiers.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	ListClosureAuditEventsWithResponse(ctx context.Context, params *ListClosureAuditEventsParams, reqEditors ...RequestEditorFn) (*ListClosureAuditEventsResponse, error)
+
 	// GetClosureForAdministrationWithResponse performs a GET /api/v1/profiles/admin/closures/{closure_id} (the `GetClosureForAdministration` operationId) request.
 	//
 	// Application account only; shared SSO and other applications are untouched. Cancellation is allowed strictly before the seven-day deadline. Administrator processing checks current global account-closure permission, requires the deadline, and resumes persisted steps.
@@ -1630,6 +1768,82 @@ func (r ListClosuresResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListClosuresResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListClosureAuditEventsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ClosureEventPage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListClosureAuditEventsResponse) GetJSON200() *ClosureEventPage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListClosureAuditEventsResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListClosureAuditEventsResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListClosureAuditEventsResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r ListClosureAuditEventsResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListClosureAuditEventsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListClosureAuditEventsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListClosureAuditEventsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListClosureAuditEventsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListClosureAuditEventsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2457,6 +2671,19 @@ func (c *ClientWithResponses) ListClosuresWithResponse(ctx context.Context, para
 	return ParseListClosuresResponse(rsp)
 }
 
+// ListClosureAuditEventsWithResponse performs a GET /api/v1/profiles/admin/closures/audit (the `ListClosureAuditEvents` operationId) request.
+//
+// Requires profiles.closure.audit.read. Events expose application identifiers and sanitized state, excluding shared SSO identifiers.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ListClosureAuditEventsWithResponse(ctx context.Context, params *ListClosureAuditEventsParams, reqEditors ...RequestEditorFn) (*ListClosureAuditEventsResponse, error) {
+	rsp, err := c.ListClosureAuditEvents(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListClosureAuditEventsResponse(rsp)
+}
+
 // GetClosureForAdministrationWithResponse performs a GET /api/v1/profiles/admin/closures/{closure_id} (the `GetClosureForAdministration` operationId) request.
 //
 // Application account only; shared SSO and other applications are untouched. Cancellation is allowed strictly before the seven-day deadline. Administrator processing checks current global account-closure permission, requires the deadline, and resumes persisted steps.
@@ -2668,6 +2895,67 @@ func ParseListClosuresResponse(rsp *http.Response) (*ListClosuresResponse, error
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListClosureAuditEventsResponse parses an HTTP response from a ListClosureAuditEventsWithResponse call
+func ParseListClosureAuditEventsResponse(rsp *http.Response) (*ListClosureAuditEventsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListClosureAuditEventsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ClosureEventPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
 		var dest Error

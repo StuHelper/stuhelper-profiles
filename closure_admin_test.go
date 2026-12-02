@@ -14,17 +14,10 @@ import (
 	"time"
 )
 
-type separatedClosureAuthority struct{}
+type closureAuditAuthority struct{}
 
-func (separatedClosureAuthority) AuthorizeClosure(_ context.Context, who p.Principal) error {
-	if who.Subject != "admin" {
-		return p.ErrForbidden
-	}
-	return nil
-}
-
-func (separatedClosureAuthority) AuthorizeClosureAudit(_ context.Context, who p.Principal) error {
-	if who.Subject != "admin" && who.Subject != "auditor" {
+func (closureAuditAuthority) AuthorizeClosureAudit(_ context.Context, who p.Principal) error {
+	if who.Subject != "auditor" {
 		return p.ErrForbidden
 	}
 	return nil
@@ -68,7 +61,7 @@ func TestClosureAdminFilteringChronologicalCursorAndAuditEvents(t *testing.T) {
 	}
 
 	s, _ := p.New(repo)
-	s.ClosureAuthority = separatedClosureAuthority{}
+	s.ClosureAuthority = closureAuthority{}
 	now := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return now }
 
@@ -165,9 +158,18 @@ func TestClosureAdminFilteringChronologicalCursorAndAuditEvents(t *testing.T) {
 		}
 	}
 
-	// Auditor can read closure audit events via AuthorizeClosureAudit, but cannot mutate via ProcessClosure!
+	if _, e = s.ListClosureEvents(ctx, admin, p.ClosureEventFilter{Limit: 10}); !errors.Is(e, p.ErrForbidden) {
+		t.Fatal("processing permission granted audit access without an audit authority", e)
+	}
+	s.ClosureAuditAuthority = closureAuditAuthority{}
+	if _, e = s.ListClosureEvents(ctx, admin, p.ClosureEventFilter{Limit: 10}); !errors.Is(e, p.ErrForbidden) {
+		t.Fatal("processing permission granted audit access", e)
+	}
 	if _, e = s.ProcessClosure(ctx, auditor, "forbid-mutate", c3.ID); !errors.Is(e, p.ErrForbidden) {
 		t.Fatal("auditor should not be allowed to process closures", e)
+	}
+	if _, e = s.QueryClosures(ctx, auditor, p.ClosureFilter{Limit: 10}); !errors.Is(e, p.ErrForbidden) {
+		t.Fatal("auditor should not be allowed to read the processing queue", e)
 	}
 	if _, e = s.ListClosureEvents(ctx, u1, p.ClosureEventFilter{Limit: 10}); !errors.Is(e, p.ErrForbidden) {
 		t.Fatal("ordinary user should not read admin closure events", e)

@@ -124,19 +124,20 @@ type Repository interface {
 	Update(context.Context, Principal, string, Update) (Profile, error)
 }
 type Service struct {
-	Information      InformationAuthority
-	GroupCards       GroupCardProvider
-	AvatarMedia      AvatarMedia
-	repo             Repository
-	Now              func() time.Time
-	ClosureAuthority ClosureAuthority
-	ClosureEffects   ClosureEffects
-	CoolingControl   CoolingControl
-	Facts            PublicFacts
-	closureMu        sync.Mutex
-	closureTurns     map[string]chan struct{}
-	dueClosureMu     sync.Mutex
-	dueClosureAfter  ClosureWorkCursor
+	Information           InformationAuthority
+	GroupCards            GroupCardProvider
+	AvatarMedia           AvatarMedia
+	repo                  Repository
+	Now                   func() time.Time
+	ClosureAuthority      ClosureAuthority
+	ClosureAuditAuthority ClosureAuditAuthority
+	ClosureEffects        ClosureEffects
+	CoolingControl        CoolingControl
+	Facts                 PublicFacts
+	closureMu             sync.Mutex
+	closureTurns          map[string]chan struct{}
+	dueClosureMu          sync.Mutex
+	dueClosureAfter       ClosureWorkCursor
 }
 
 func New(repo Repository) (*Service, error) {

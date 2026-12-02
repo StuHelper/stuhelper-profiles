@@ -148,26 +148,6 @@ func (m *memoryRepo) Closure(_ context.Context, id string) (p.ClosureRecord, err
 	return rec, nil
 }
 
-func (m *memoryRepo) Closures(_ context.Context, after string, limit int) ([]p.Closure, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var ids []string
-	for id := range m.closures {
-		if id > after {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	if len(ids) > limit {
-		ids = ids[:limit]
-	}
-	out := make([]p.Closure, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, m.closures[id].Closure)
-	}
-	return out, nil
-}
-
 func (m *memoryRepo) ChangeClosure(_ context.Context, actor p.Principal, key, action, id string, now time.Time) (p.Closure, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

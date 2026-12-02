@@ -138,9 +138,15 @@ func TestClosureAssetsPendingReasonsAndDueClosuresScan(t *testing.T) {
 		t.Fatalf("OwnClosure missing pending_reasons: %+v, err=%v", ownView, e)
 	}
 
-	// Unknown or un-sanitized pending reason string is rejected by AdvanceClosureWithReasons.
-	if _, e = repo.AdvanceClosureWithReasons(ctx, cAlice.ID, 0, "assets_pending", []string{"raw_amount_100"}, nil, now); !errors.Is(e, p.ErrInput) {
+	_, lease, e := repo.AcquireClosureStep(ctx, cAlice.ID, time.Minute)
+	if e != nil || lease == "" {
+		t.Fatalf("acquire blocked closure step: lease=%q err=%v", lease, e)
+	}
+	if _, e = repo.AdvanceLeasedClosureStep(ctx, admin, cAlice.ID, lease, 0, "assets_pending", []string{"raw_amount_100"}, nil, now); !errors.Is(e, p.ErrInput) {
 		t.Fatal("expected ErrInput for unknown pending_reason", e)
+	}
+	if e = repo.ReleaseClosureStep(ctx, cAlice.ID, lease); e != nil {
+		t.Fatal(e)
 	}
 
 	// At cBob.CoolingEndsAt: both cAlice (awaiting_assets) and cBob (cooling ended) are returned by DueClosures in chronological order!

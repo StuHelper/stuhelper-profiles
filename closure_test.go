@@ -230,12 +230,12 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 	if e = postgres.Migrate(ctx, owner); e != nil {
 		t.Fatal("repeat migration", e)
 	}
-	page, e := s.ListClosures(ctx, admin, "", 1)
-	if e != nil || len(page) != 1 {
+	page, e := s.QueryClosures(ctx, admin, p.ClosureFilter{Limit: 1})
+	if e != nil || len(page.Items) != 1 || page.NextCursor != page.Items[0].ID {
 		t.Fatal(page, e)
 	}
-	next, e := s.ListClosures(ctx, admin, page[0].ID, 1)
-	if e != nil || len(next) != 1 || next[0].ID == page[0].ID {
+	next, e := s.QueryClosures(ctx, admin, p.ClosureFilter{After: page.NextCursor, Limit: 1})
+	if e != nil || len(next.Items) != 1 || next.Items[0].ID == page.Items[0].ID {
 		t.Fatal(next, e)
 	}
 }
@@ -285,7 +285,13 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = v.CoolingEndsAt
-	f := &closureEffects{blocked: "sessions", seen: map[string]bool{}, effects: map[string]int{}, stepSkips: map[string][]string{"assets": {"billing"}, "authorizations": {"open-platform"}}, skipped: []string{"qq-binding"}}
+	f := &closureEffects{
+		blocked:   "sessions",
+		seen:      map[string]bool{},
+		effects:   map[string]int{},
+		stepSkips: map[string][]string{"assets": {"billing"}, "authorizations": {"open-platform"}},
+		skipped:   []string{"qq-binding", "legal", "notifications"},
+	}
 	svc.ClosureEffects = f
 	v, err = svc.ProcessClosure(ctx, admin, "process", v.ID)
 	if err != nil || v.Blocker != "sessions_unavailable" || len(v.SkippedModules) != 1 || v.SkippedModules[0] != "billing" {
@@ -306,10 +312,10 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 	}
 	f.blocked = ""
 	v, err = svc.ProcessClosure(ctx, admin, "retry", v.ID)
-	if err != nil || v.State != "closed" || len(v.SkippedModules) != 3 {
+	if err != nil || v.State != "closed" || len(v.SkippedModules) != 5 {
 		t.Fatal("all step skips must survive retry", v, err)
 	}
-	for _, module := range []string{"billing", "open-platform", "qq-binding"} {
+	for _, module := range []string{"billing", "open-platform", "qq-binding", "legal", "notifications"} {
 		found := false
 		for _, got := range v.SkippedModules {
 			found = found || got == module
