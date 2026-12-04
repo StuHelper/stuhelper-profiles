@@ -90,6 +90,7 @@ scenario_tests:
     - closure_concurrency_idempotency_test.go#TestExpiredClosureWorkerCannotAdvanceOrReleaseReplacementLease
     - retention_test.go#TestRetentionCleanupIdempotencyAndCompletedClosures
   IQ-02:
+    - directory_test.go#TestAdminDirectoryChecksCurrentScopeBeforeLimit
     - information_test.go#TestInformationProfileScopeAndSelection
     - information_test.go#TestInformationProfileReadsFieldsAndChangeTimeFromOneSnapshot
     - account_state_query_test.go#TestAccountStateIsolationClosureErasureAndInformationQuery
