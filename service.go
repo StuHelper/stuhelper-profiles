@@ -233,24 +233,29 @@ func (s *Service) Update(ctx context.Context, p Principal, key string, in Update
 		}
 		in.Bio = &normalized
 	}
-	if _, supported := s.repo.(screeningRepository); !supported {
-		if in.AvatarVersionID != nil {
-			return s.updateWithAvatar(ctx, p, key, in)
-		}
-		return s.saveUpdate(ctx, p, key, in)
-	}
 	if in.AvatarVersionID != nil && *in.AvatarVersionID != "" && !ValidAvatarVersionID(*in.AvatarVersionID) {
 		return Profile{}, ErrInput
 	}
-	return s.withProfileChoice(ctx, p, key, in, func(locked context.Context, repo AvatarRepository, current Profile, update Update) (Profile, error) {
-		if err := s.applyNicknamePolicy(locked, p, current, &update, false); err != nil {
+	write := func(ctx context.Context, repo AvatarRepository, current Profile, update Update) (Profile, error) {
+		if err := s.applyNicknamePolicy(ctx, p, current, &update, false); err != nil {
 			return Profile{}, err
 		}
 		if update.AvatarVersionID != nil {
-			return s.applyAvatarUpdate(locked, repo, p, key, update)
+			return s.applyAvatarUpdate(ctx, repo, p, key, update)
 		}
-		return s.saveUpdate(locked, p, key, update)
-	})
+		return s.saveUpdate(ctx, p, key, update)
+	}
+	if _, supported := s.repo.(AvatarRepository); supported {
+		return s.withProfileChoice(ctx, p, key, in, write)
+	}
+	if in.AvatarVersionID != nil {
+		return Profile{}, ErrUnavailable
+	}
+	current, err := s.repo.Get(ctx, p)
+	if err != nil {
+		return current, err
+	}
+	return write(ctx, nil, current, in)
 }
 
 func (s *Service) saveUpdate(ctx context.Context, p Principal, key string, in Update) (Profile, error) {
