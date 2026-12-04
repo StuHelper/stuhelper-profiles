@@ -1,5 +1,5 @@
 id: profiles
-version: 0.7.0
+version: 0.8.0
 kind: module
 api: 1
 critical: false
@@ -37,13 +37,33 @@ capabilities:
   - profiles.information-query
   - profiles.group-card.read
   - profiles.manage
+  - profiles.qq-profile-adoption
+  - profiles.screening-config
+  - profiles.nickname-review
   - profiles.public
 capability_requires:
   profiles.manage:
     - id: identity
       api: 1
+  profiles.qq-profile-adoption:
+    - id: identity
+      api: 1
+    - id: media
+      api: 1
+    - id: qq-binding
+      api: 1
+  profiles.screening-config:
+    - id: identity
+      api: 1
+  profiles.nickname-review:
+    - id: identity
+      api: 1
 scenario_tests:
   PC-08:
+    - profile_screening_test.go#TestProfileScreeningSettingsAndSharedLocalPolicy
+    - avatar_choice_test.go#TestQQProfileSelectionReplaysAndAppliesNicknameDespiteAvatarFailure
+    - avatar_choice_test.go#TestNewestAvatarChoiceWinsAndAutoActivatesOnlyAfterReady
+    - avatar_choice_test.go#TestAvatarReviewKeepsPreviousImageUntilExplicitRemoval
     - avatar_test.go#TestAvatarUnknownCommitPreservesActiveReference
     - avatar_test.go#TestAvatarRecoveryIntentSurvivesUnavailableReconciliation
     - avatar_test.go#TestAvatarConcurrentReactivationAndIdenticalRequests

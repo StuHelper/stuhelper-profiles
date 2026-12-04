@@ -96,7 +96,7 @@ func (s *Service) applyAvatarUpdate(ctx context.Context, ar AvatarRepository, p 
 	if err != nil {
 		return current, err
 	}
-	if current.Revision != in.Revision {
+	if in.pendingMatch == "" && current.Revision != in.Revision {
 		return current, ErrConflict
 	}
 	version := *in.AvatarVersionID

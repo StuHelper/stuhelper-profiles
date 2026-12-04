@@ -2,9 +2,7 @@ package postgres
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	p "github.com/StuHelper/stuhelper-profiles"
@@ -30,9 +28,7 @@ func (r *Repository) ReplayUpdate(ctx context.Context, who p.Principal, key stri
 	if ce != nil {
 		return current, true, ce
 	}
-	b, _ := json.Marshal(in)
-	sum := sha256.Sum256(b)
-	if previous != hex.EncodeToString(sum[:]) {
+	if previous != in.RequestDigest() {
 		return current, true, p.ErrConflict
 	}
 	var out p.Profile
@@ -48,7 +44,7 @@ func (r *Repository) PendingAvatarReleaseOwners(ctx context.Context, after p.Pri
 	}
 	rows, err := r.DB.QueryContext(ctx, `SELECT DISTINCT a.issuer,a.subject FROM profiles.avatar_releases a
  WHERE (a.issuer,a.subject)>($1,$2) AND NOT EXISTS (
-  SELECT 1 FROM profiles.profiles v WHERE v.issuer=a.issuer AND v.subject=a.subject AND v.avatar_version_id=a.version_id
+  SELECT 1 FROM profiles.profiles v WHERE v.issuer=a.issuer AND v.subject=a.subject AND (v.avatar_version_id=a.version_id OR (v.account_state='active' AND v.avatar_pending_version_id=a.version_id))
  ) ORDER BY a.issuer,a.subject LIMIT $3`, after.Issuer, after.Subject, limit)
 	if err != nil {
 		return nil, p.ErrUnavailable
@@ -71,7 +67,7 @@ func (r *Repository) PendingAvatarReleaseOwners(ctx context.Context, after p.Pri
 func (r *Repository) PendingAvatarReleases(ctx context.Context, who p.Principal) ([]p.AvatarRelease, error) {
 	rows, e := r.avatarDB(ctx).QueryContext(ctx, `SELECT a.profile_id,a.version_id FROM profiles.avatar_releases a
  WHERE a.issuer=$1 AND a.subject=$2 AND NOT EXISTS (
-  SELECT 1 FROM profiles.profiles v WHERE v.issuer=a.issuer AND v.subject=a.subject AND v.avatar_version_id=a.version_id
+  SELECT 1 FROM profiles.profiles v WHERE v.issuer=a.issuer AND v.subject=a.subject AND (v.avatar_version_id=a.version_id OR (v.account_state='active' AND v.avatar_pending_version_id=a.version_id))
  ) ORDER BY a.created_at,a.version_id LIMIT 101`, who.Issuer, who.Subject)
 	if e != nil {
 		return nil, p.ErrUnavailable
@@ -96,24 +92,27 @@ func (r *Repository) ClosureAvatarReleases(ctx context.Context, who p.Principal)
 	if e != nil {
 		return nil, e
 	}
-	var profileID, active string
-	e = r.avatarDB(ctx).QueryRowContext(ctx, `SELECT public_id,COALESCE(avatar_version_id,'') FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject).Scan(&profileID, &active)
+	var profileID, active, selected string
+	e = r.avatarDB(ctx).QueryRowContext(ctx, `SELECT public_id,COALESCE(avatar_version_id,''),COALESCE(avatar_pending_version_id,'') FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject).Scan(&profileID, &active, &selected)
 	if errors.Is(e, sql.ErrNoRows) {
 		return pending, nil
 	}
 	if e != nil {
 		return nil, p.ErrUnavailable
 	}
-	if active != "" {
+	for _, version := range []string{active, selected} {
+		if version == "" {
+			continue
+		}
 		seen := false
 		for _, item := range pending {
-			if item.VersionID == active {
+			if item.VersionID == version {
 				seen = true
 				break
 			}
 		}
 		if !seen {
-			pending = append(pending, p.AvatarRelease{ProfileID: profileID, VersionID: active})
+			pending = append(pending, p.AvatarRelease{ProfileID: profileID, VersionID: version})
 		}
 	}
 	return pending, nil
