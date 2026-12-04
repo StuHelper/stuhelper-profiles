@@ -83,8 +83,8 @@ func TestOpenAPIWriteCSRFAndErrorResponses(t *testing.T) {
 			}
 		}
 	}
-	if writeOpsChecked != 4 {
-		t.Fatalf("expected 4 session-authenticated write operations, checked %d", writeOpsChecked)
+	if writeOpsChecked != 8 {
+		t.Fatalf("expected 8 session-authenticated write operations, checked %d", writeOpsChecked)
 	}
 
 	// Verify generated Go SDK builders transmit both Idempotency-Key and X-CSRF-Token headers.

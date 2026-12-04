@@ -2,9 +2,7 @@ package postgres
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	p "github.com/StuHelper/stuhelper-profiles"
@@ -41,7 +39,7 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(726391840107)`); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, Schema+groupCardSchema+closureSchema+closureCompletionSchema+retentionSchema+avatarSchema+coolingSchema); e != nil {
+	if _, e = tx.ExecContext(ctx, Schema+groupCardSchema+closureSchema+closureCompletionSchema+avatarSchema+avatarChoiceSchema+profileScreeningSchema+retentionSchema+coolingSchema); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -88,9 +86,18 @@ func scanWithState(row scanner, extra ...any) (p.Profile, string, error) {
 }
 
 const columns = "public_id,nickname,revision,bio,visibility,group_card_consent,COALESCE(avatar_version_id,'')"
+const ownColumns = columns + ",avatar_submission_state,nickname_submission_state"
+
+func scanOwnState(row scanner, extra ...any) (p.Profile, string, error) {
+	var avatarSubmission, nicknameSubmission string
+	result, state, err := scanWithState(row, append([]any{&avatarSubmission, &nicknameSubmission}, extra...)...)
+	result.AvatarSubmissionState = avatarSubmission
+	result.NicknameSubmissionState = nicknameSubmission
+	return result, state, err
+}
 
 func (r *Repository) Get(ctx context.Context, who p.Principal) (p.Profile, error) {
-	v, state, e := scanWithState(r.avatarDB(ctx).QueryRowContext(ctx, `SELECT account_state,`+columns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject))
+	v, state, e := scanOwnState(r.avatarDB(ctx).QueryRowContext(ctx, `SELECT account_state,`+ownColumns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject))
 	if e != nil {
 		return v, e
 	}
@@ -113,12 +120,19 @@ func (r *Repository) Public(ctx context.Context, id string) (p.PublicRecord, err
 	return out, nil
 }
 func (r *Repository) Ensure(ctx context.Context, who p.Principal, name string) (p.Profile, error) {
+	return r.EnsureWithNickname(ctx, who, name, p.NicknameChoice{})
+}
+
+func (r *Repository) EnsureWithNickname(ctx context.Context, who p.Principal, name string, choice p.NicknameChoice) (p.Profile, error) {
 	tx, e := r.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
 	defer tx.Rollback()
-	result, e := tx.ExecContext(ctx, `INSERT INTO profiles.profiles(issuer,subject,nickname,revision) VALUES($1,$2,$3,1) ON CONFLICT(issuer,subject) DO NOTHING`, who.Issuer, who.Subject, name)
+	result, e := tx.ExecContext(ctx, `INSERT INTO profiles.profiles(
+		issuer,subject,nickname,revision,nickname_submission_state,nickname_pending_id,nickname_pending_value,nickname_submitted_at)
+		VALUES($1,$2,$3,1,$4,NULLIF($5,''),NULLIF($6,''),$7) ON CONFLICT(issuer,subject) DO NOTHING`,
+		who.Issuer, who.Subject, name, choice.State, choice.ID, choice.Value, nicknameSubmissionTime(choice))
 	if e != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
@@ -131,7 +145,7 @@ func (r *Repository) Ensure(ctx context.Context, who p.Principal, name string) (
 			return p.Profile{}, p.ErrUnavailable
 		}
 	}
-	out, state, e := scanWithState(tx.QueryRowContext(ctx, `SELECT account_state,`+columns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject))
+	out, state, e := scanOwnState(tx.QueryRowContext(ctx, `SELECT account_state,`+ownColumns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject))
 	if e != nil {
 		return out, e
 	}
@@ -153,7 +167,8 @@ func (r *Repository) UpdateAt(ctx context.Context, who p.Principal, key string, 
 		return p.Profile{}, p.ErrUnavailable
 	}
 	defer tx.Rollback()
-	current, state, e := scanWithState(tx.QueryRowContext(ctx, `SELECT account_state,`+columns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject))
+	var pending string
+	current, state, e := scanOwnState(tx.QueryRowContext(ctx, `SELECT account_state,`+ownColumns+`,COALESCE(avatar_pending_version_id,'') FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject), &pending)
 	if e != nil {
 		return current, e
 	}
@@ -163,9 +178,7 @@ func (r *Repository) UpdateAt(ctx context.Context, who p.Principal, key string, 
 	if _, e = tx.ExecContext(ctx, `SELECT profiles.expire_profile_request($1,$2,$3,$4)`, who.Issuer, who.Subject, key, now); e != nil {
 		return current, p.ErrUnavailable
 	}
-	b, _ := json.Marshal(in)
-	sum := sha256.Sum256(b)
-	digest := hex.EncodeToString(sum[:])
+	digest := in.RequestDigest()
 	var previous string
 	var saved []byte
 	e = tx.QueryRowContext(ctx, `SELECT digest,result FROM profiles.requests WHERE issuer=$1 AND subject=$2 AND key=$3`, who.Issuer, who.Subject, key).Scan(&previous, &saved)
@@ -182,12 +195,18 @@ func (r *Repository) UpdateAt(ctx context.Context, who p.Principal, key string, 
 	if !errors.Is(e, sql.ErrNoRows) {
 		return current, p.ErrUnavailable
 	}
-	if current.Revision != in.Revision {
+	if match := in.PendingAvatarMatch(); match != "" {
+		if match != pending {
+			return current, p.ErrConflict
+		}
+	} else if current.Revision != in.Revision {
 		return current, p.ErrConflict
 	}
 	out := current
-	out.Nickname = in.Nickname
-	out.NicknameRequired = false
+	if in.UpdatesNickname() {
+		out.Nickname = in.Nickname
+		out.NicknameRequired = false
+	}
 	out.Revision++
 	if in.Bio != nil {
 		out.Bio = *in.Bio
@@ -201,10 +220,25 @@ func (r *Repository) UpdateAt(ctx context.Context, who p.Principal, key string, 
 	if in.AvatarVersionID != nil {
 		out.AvatarVersionID = *in.AvatarVersionID
 	}
+	choice, changesChoice := in.AvatarChoiceChange()
+	if changesChoice {
+		pending = choice.VersionID
+		out.AvatarSubmissionState = choice.State
+	}
+	nicknameChoice, changesNicknameChoice := in.NicknameChoiceChange()
+	if changesNicknameChoice {
+		out.NicknameSubmissionState = nicknameChoice.State
+	}
 	consent, _ := json.Marshal(out.GroupCardConsent)
 	visibility, _ := json.Marshal(out.Visibility)
 	saved, _ = json.Marshal(out)
-	if _, e = tx.ExecContext(ctx, `UPDATE profiles.profiles SET nickname=$3,revision=$4,bio=$5,visibility=$6,group_card_consent=$7,avatar_version_id=NULLIF($8,'') WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject, out.Nickname, out.Revision, out.Bio, visibility, consent, out.AvatarVersionID); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE profiles.profiles SET nickname=$3,revision=$4,bio=$5,visibility=$6,group_card_consent=$7,
+		avatar_version_id=NULLIF($8,''),avatar_pending_version_id=NULLIF($9,''),avatar_submission_state=$10,nickname_submission_state=$11,
+		nickname_pending_id=CASE WHEN $12 THEN NULLIF($13,'') ELSE nickname_pending_id END,
+		nickname_pending_value=CASE WHEN $12 THEN NULLIF($14,'') ELSE nickname_pending_value END,
+		nickname_submitted_at=CASE WHEN $12 THEN $15 ELSE nickname_submitted_at END WHERE issuer=$1 AND subject=$2`,
+		who.Issuer, who.Subject, out.Nickname, out.Revision, out.Bio, visibility, consent, out.AvatarVersionID, pending, out.AvatarSubmissionState,
+		out.NicknameSubmissionState, changesNicknameChoice, nicknameChoice.ID, nicknameChoice.Value, nicknameSubmissionTime(nicknameChoice)); e != nil {
 		return out, p.ErrUnavailable
 	}
 	if out.AvatarVersionID != "" {

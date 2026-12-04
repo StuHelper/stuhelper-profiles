@@ -201,6 +201,102 @@ func (e ClosureRequestAcknowledgePointsForfeiture) Valid() bool {
 	}
 }
 
+// Defines values for NicknameReviewDecisionDecision.
+const (
+	NicknameReviewDecisionDecisionApprove NicknameReviewDecisionDecision = "approve"
+	NicknameReviewDecisionDecisionReject  NicknameReviewDecisionDecision = "reject"
+)
+
+// Valid indicates whether the value is a known member of the NicknameReviewDecisionDecision enum.
+func (e NicknameReviewDecisionDecision) Valid() bool {
+	switch e {
+	case NicknameReviewDecisionDecisionApprove:
+		return true
+	case NicknameReviewDecisionDecisionReject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NicknameReviewReceiptDecision.
+const (
+	NicknameReviewReceiptDecisionApprove NicknameReviewReceiptDecision = "approve"
+	NicknameReviewReceiptDecisionReject  NicknameReviewReceiptDecision = "reject"
+)
+
+// Valid indicates whether the value is a known member of the NicknameReviewReceiptDecision enum.
+func (e NicknameReviewReceiptDecision) Valid() bool {
+	switch e {
+	case NicknameReviewReceiptDecisionApprove:
+		return true
+	case NicknameReviewReceiptDecisionReject:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProfileAvatarSubmissionState.
+const (
+	ProfileAvatarSubmissionStateFailed   ProfileAvatarSubmissionState = "failed"
+	ProfileAvatarSubmissionStatePending  ProfileAvatarSubmissionState = "pending"
+	ProfileAvatarSubmissionStateRejected ProfileAvatarSubmissionState = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ProfileAvatarSubmissionState enum.
+func (e ProfileAvatarSubmissionState) Valid() bool {
+	switch e {
+	case ProfileAvatarSubmissionStateFailed:
+		return true
+	case ProfileAvatarSubmissionStatePending:
+		return true
+	case ProfileAvatarSubmissionStateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProfileNicknameSubmissionState.
+const (
+	ProfileNicknameSubmissionStatePending  ProfileNicknameSubmissionState = "pending"
+	ProfileNicknameSubmissionStateRejected ProfileNicknameSubmissionState = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ProfileNicknameSubmissionState enum.
+func (e ProfileNicknameSubmissionState) Valid() bool {
+	switch e {
+	case ProfileNicknameSubmissionStatePending:
+		return true
+	case ProfileNicknameSubmissionStateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProfileScreeningRuleLocalRule.
+const (
+	ProfileScreeningRuleLocalRulePass   ProfileScreeningRuleLocalRule = "pass"
+	ProfileScreeningRuleLocalRuleRefer  ProfileScreeningRuleLocalRule = "refer"
+	ProfileScreeningRuleLocalRuleReject ProfileScreeningRuleLocalRule = "reject"
+)
+
+// Valid indicates whether the value is a known member of the ProfileScreeningRuleLocalRule enum.
+func (e ProfileScreeningRuleLocalRule) Valid() bool {
+	switch e {
+	case ProfileScreeningRuleLocalRulePass:
+		return true
+	case ProfileScreeningRuleLocalRuleRefer:
+		return true
+	case ProfileScreeningRuleLocalRuleReject:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PublicAffiliationBadge.
 const (
 	Student PublicAffiliationBadge = "student"
@@ -298,6 +394,13 @@ func (e ListClosuresParamsBlocker) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AvatarChange defines model for AvatarChange.
+type AvatarChange struct {
+	// AvatarVersionId Owner-uploaded profile_avatar media version to use when approved and ready. An empty string clears the current avatar and pending choice.
+	AvatarVersionId string `json:"avatar_version_id"`
+	Revision        int64  `json:"revision"`
 }
 
 // Closure defines model for Closure.
@@ -399,8 +502,42 @@ type GroupCardConsent struct {
 	StudentId  bool `json:"student_id"`
 }
 
+// NicknameReviewDecision defines model for NicknameReviewDecision.
+type NicknameReviewDecision struct {
+	Decision NicknameReviewDecisionDecision `json:"decision"`
+}
+
+// NicknameReviewDecisionDecision defines model for NicknameReviewDecision.Decision.
+type NicknameReviewDecisionDecision string
+
+// NicknameReviewItem defines model for NicknameReviewItem.
+type NicknameReviewItem struct {
+	Id          openapi_types.UUID `json:"id"`
+	Nickname    string             `json:"nickname"`
+	ProfileId   openapi_types.UUID `json:"profile_id"`
+	SubmittedAt time.Time          `json:"submitted_at"`
+}
+
+// NicknameReviewPage defines model for NicknameReviewPage.
+type NicknameReviewPage struct {
+	Items      []NicknameReviewItem `json:"items"`
+	NextCursor *openapi_types.UUID  `json:"next_cursor,omitempty"`
+}
+
+// NicknameReviewReceipt defines model for NicknameReviewReceipt.
+type NicknameReviewReceipt struct {
+	Decision NicknameReviewReceiptDecision `json:"decision"`
+	Id       openapi_types.UUID            `json:"id"`
+}
+
+// NicknameReviewReceiptDecision defines model for NicknameReviewReceipt.Decision.
+type NicknameReviewReceiptDecision string
+
 // Profile defines model for Profile.
 type Profile struct {
+	// AvatarSubmissionState Private status of the most recent avatar choice that is not active. Pending keeps the previously active avatar visible. Failed means submission could not be completed and may be started again. Omitted after activation or clearing.
+	AvatarSubmissionState *ProfileAvatarSubmissionState `json:"avatar_submission_state,omitempty"`
+
 	// AvatarVersionId Active media version identifier for profile_avatar usage; omitted when unset.
 	AvatarVersionId *string `json:"avatar_version_id,omitempty"`
 	Bio             string  `json:"bio"`
@@ -410,11 +547,20 @@ type Profile struct {
 	Id               openapi_types.UUID `json:"id"`
 
 	// Nickname Unicode code points; empty only while nickname_required is true.
-	Nickname         string            `json:"nickname"`
-	NicknameRequired bool              `json:"nickname_required"`
-	Revision         int64             `json:"revision"`
-	Visibility       ProfileVisibility `json:"visibility"`
+	Nickname         string `json:"nickname"`
+	NicknameRequired bool   `json:"nickname_required"`
+
+	// NicknameSubmissionState Private result of the most recent nickname proposal. The existing nickname remains active pending manual review or after rejection. Omitted after the new nickname is accepted.
+	NicknameSubmissionState *ProfileNicknameSubmissionState `json:"nickname_submission_state,omitempty"`
+	Revision                int64                           `json:"revision"`
+	Visibility              ProfileVisibility               `json:"visibility"`
 }
+
+// ProfileAvatarSubmissionState Private status of the most recent avatar choice that is not active. Pending keeps the previously active avatar visible. Failed means submission could not be completed and may be started again. Omitted after activation or clearing.
+type ProfileAvatarSubmissionState string
+
+// ProfileNicknameSubmissionState Private result of the most recent nickname proposal. The existing nickname remains active pending manual review or after rejection. Omitted after the new nickname is accepted.
+type ProfileNicknameSubmissionState string
 
 // ProfilePreview defines model for ProfilePreview.
 type ProfilePreview struct {
@@ -424,6 +570,22 @@ type ProfilePreview struct {
 	// Nickname Draft nickname; omit to use the saved nickname, or pass empty string while nickname_required is true.
 	Nickname   *string            `json:"nickname,omitempty"`
 	Visibility *ProfileVisibility `json:"visibility,omitempty"`
+}
+
+// ProfileScreeningRule defines model for ProfileScreeningRule.
+type ProfileScreeningRule struct {
+	Enabled   bool                          `json:"enabled"`
+	LocalRule ProfileScreeningRuleLocalRule `json:"local_rule"`
+}
+
+// ProfileScreeningRuleLocalRule defines model for ProfileScreeningRule.LocalRule.
+type ProfileScreeningRuleLocalRule string
+
+// ProfileScreeningSettings defines model for ProfileScreeningSettings.
+type ProfileScreeningSettings struct {
+	Avatar   ProfileScreeningRule `json:"avatar"`
+	Nickname ProfileScreeningRule `json:"nickname"`
+	Revision int64                `json:"revision"`
 }
 
 // ProfileUpdate defines model for ProfileUpdate.
@@ -437,7 +599,7 @@ type ProfileUpdate struct {
 	// GroupCardConsent 群名片用途逐字段许可，默认全部拒绝；所有字段必须提供。
 	GroupCardConsent *GroupCardConsent `json:"group_card_consent,omitempty"`
 
-	// Nickname Unicode code points, no leading/trailing whitespace or control/private-use characters.
+	// Nickname Unicode code points, without leading or trailing whitespace or control/private-use characters. An empty string preserves an existing incomplete nickname when editing other fields.
 	Nickname   string             `json:"nickname"`
 	Revision   int64              `json:"revision"`
 	Visibility *ProfileVisibility `json:"visibility,omitempty"`
@@ -485,6 +647,19 @@ type PublicProfile struct {
 // PublicProfileFactsState Current academic facts; unavailable never prevents reading the basic profile.
 type PublicProfileFactsState string
 
+// QQAdoption defines model for QQAdoption.
+type QQAdoption struct {
+	// OfferToken Opaque QQ profile offer from the current completed QQ Connect session.
+	OfferToken string `json:"offer_token"`
+	Revision   int64  `json:"revision"`
+
+	// UseAvatar Whether to submit the offered avatar for review. At least one selection must be true.
+	UseAvatar bool `json:"use_avatar"`
+
+	// UseNickname Whether to adopt the offered nickname. At least one selection must be true.
+	UseNickname bool `json:"use_nickname"`
+}
+
 // ListClosuresParams defines parameters for ListClosures.
 type ListClosuresParams struct {
 	After *openapi_types.UUID      `form:"after,omitempty" json:"after,omitempty"`
@@ -515,8 +690,32 @@ type ProcessClosureParams struct {
 	XCSRFToken     string `json:"X-CSRF-Token"`
 }
 
+// ListNicknameReviewsParams defines parameters for ListNicknameReviews.
+type ListNicknameReviewsParams struct {
+	After *openapi_types.UUID `form:"after,omitempty" json:"after,omitempty"`
+	Limit *int                `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// DecideNicknameReviewParams defines parameters for DecideNicknameReview.
+type DecideNicknameReviewParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+	XCSRFToken     string `json:"X-CSRF-Token"`
+}
+
+// UpdateProfileScreeningParams defines parameters for UpdateProfileScreening.
+type UpdateProfileScreeningParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+	XCSRFToken     string `json:"X-CSRF-Token"`
+}
+
 // UpdateOwnProfileParams defines parameters for UpdateOwnProfile.
 type UpdateOwnProfileParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+	XCSRFToken     string `json:"X-CSRF-Token"`
+}
+
+// ChangeOwnAvatarParams defines parameters for ChangeOwnAvatar.
+type ChangeOwnAvatarParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 	XCSRFToken     string `json:"X-CSRF-Token"`
 }
@@ -538,14 +737,32 @@ type PreviewOwnProfileParams struct {
 	XCSRFToken string `json:"X-CSRF-Token"`
 }
 
+// AdoptOwnQQProfileParams defines parameters for AdoptOwnQQProfile.
+type AdoptOwnQQProfileParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+	XCSRFToken     string `json:"X-CSRF-Token"`
+}
+
+// DecideNicknameReviewJSONRequestBody defines body for DecideNicknameReview for application/json ContentType.
+type DecideNicknameReviewJSONRequestBody = NicknameReviewDecision
+
+// UpdateProfileScreeningJSONRequestBody defines body for UpdateProfileScreening for application/json ContentType.
+type UpdateProfileScreeningJSONRequestBody = ProfileScreeningSettings
+
 // UpdateOwnProfileJSONRequestBody defines body for UpdateOwnProfile for application/json ContentType.
 type UpdateOwnProfileJSONRequestBody = ProfileUpdate
+
+// ChangeOwnAvatarJSONRequestBody defines body for ChangeOwnAvatar for application/json ContentType.
+type ChangeOwnAvatarJSONRequestBody = AvatarChange
 
 // RequestClosureJSONRequestBody defines body for RequestClosure for application/json ContentType.
 type RequestClosureJSONRequestBody = ClosureRequest
 
 // PreviewOwnProfileJSONRequestBody defines body for PreviewOwnProfile for application/json ContentType.
 type PreviewOwnProfileJSONRequestBody = ProfilePreview
+
+// AdoptOwnQQProfileJSONRequestBody defines body for AdoptOwnQQProfile for application/json ContentType.
+type AdoptOwnQQProfileJSONRequestBody = QQAdoption
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -641,6 +858,28 @@ type ClientInterface interface {
 	// Application account only; shared SSO and other applications are untouched. Cancellation is allowed strictly before the seven-day deadline. Administrator processing checks current global account-closure permission, requires the deadline, and resumes persisted steps.
 	ProcessClosure(ctx context.Context, closureId openapi_types.UUID, params *ProcessClosureParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListNicknameReviews performs a GET /api/v1/profiles/admin/nickname-reviews (the `ListNicknameReviews` operationId) request.
+	ListNicknameReviews(ctx context.Context, params *ListNicknameReviewsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DecideNicknameReviewWithBody performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request,
+	// with any type of body and a specified content type.
+	DecideNicknameReviewWithBody(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DecideNicknameReview performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request.
+	// Takes a body of the `application/json` content type.
+	DecideNicknameReview(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, body DecideNicknameReviewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetProfileScreening performs a GET /api/v1/profiles/admin/screening (the `GetProfileScreening` operationId) request.
+	GetProfileScreening(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateProfileScreeningWithBody performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request,
+	// with any type of body and a specified content type.
+	UpdateProfileScreeningWithBody(ctx context.Context, params *UpdateProfileScreeningParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateProfileScreening performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request.
+	// Takes a body of the `application/json` content type.
+	UpdateProfileScreening(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetOwnProfile performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 	GetOwnProfile(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -651,6 +890,18 @@ type ClientInterface interface {
 	// UpdateOwnProfile performs a PUT /api/v1/profiles/me (the `UpdateOwnProfile` operationId) request.
 	// Takes a body of the `application/json` content type.
 	UpdateOwnProfile(ctx context.Context, params *UpdateOwnProfileParams, body UpdateOwnProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeOwnAvatarWithBody performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+	ChangeOwnAvatarWithBody(ctx context.Context, params *ChangeOwnAvatarParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChangeOwnAvatar performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request.
+	// Takes a body of the `application/json` content type.
+	//
+	// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+	ChangeOwnAvatar(ctx context.Context, params *ChangeOwnAvatarParams, body ChangeOwnAvatarJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOwnClosure performs a GET /api/v1/profiles/me/closure (the `GetOwnClosure` operationId) request.
 	//
@@ -685,6 +936,18 @@ type ClientInterface interface {
 	//
 	// Synthesizes the caller's PublicProfile from unsaved draft fields and current academic facts without persisting changes.
 	PreviewOwnProfile(ctx context.Context, params *PreviewOwnProfileParams, body PreviewOwnProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AdoptOwnQQProfileWithBody performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+	AdoptOwnQQProfileWithBody(ctx context.Context, params *AdoptOwnQQProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AdoptOwnQQProfile performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request.
+	// Takes a body of the `application/json` content type.
+	//
+	// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+	AdoptOwnQQProfile(ctx context.Context, params *AdoptOwnQQProfileParams, body AdoptOwnQQProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPublicProfile performs a GET /api/v1/profiles/{id} (the `GetPublicProfile` operationId) request.
 	//
@@ -757,6 +1020,88 @@ func (c *Client) ProcessClosure(ctx context.Context, closureId openapi_types.UUI
 	return c.Client.Do(req)
 }
 
+// ListNicknameReviews performs a GET /api/v1/profiles/admin/nickname-reviews (the `ListNicknameReviews` operationId) request.
+func (c *Client) ListNicknameReviews(ctx context.Context, params *ListNicknameReviewsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListNicknameReviewsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DecideNicknameReviewWithBody performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) DecideNicknameReviewWithBody(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDecideNicknameReviewRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DecideNicknameReview performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) DecideNicknameReview(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, body DecideNicknameReviewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDecideNicknameReviewRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetProfileScreening performs a GET /api/v1/profiles/admin/screening (the `GetProfileScreening` operationId) request.
+func (c *Client) GetProfileScreening(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProfileScreeningRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateProfileScreeningWithBody performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) UpdateProfileScreeningWithBody(ctx context.Context, params *UpdateProfileScreeningParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateProfileScreeningRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateProfileScreening performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) UpdateProfileScreening(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateProfileScreeningRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetOwnProfile performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 func (c *Client) GetOwnProfile(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetOwnProfileRequest(c.Server)
@@ -788,6 +1133,38 @@ func (c *Client) UpdateOwnProfileWithBody(ctx context.Context, params *UpdateOwn
 // Takes a body of the `application/json` content type.
 func (c *Client) UpdateOwnProfile(ctx context.Context, params *UpdateOwnProfileParams, body UpdateOwnProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateOwnProfileRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeOwnAvatarWithBody performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request,
+// with any type of body and a specified content type.
+//
+// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+func (c *Client) ChangeOwnAvatarWithBody(ctx context.Context, params *ChangeOwnAvatarParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeOwnAvatarRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChangeOwnAvatar performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request.
+// Takes a body of the `application/json` content type.
+//
+// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+func (c *Client) ChangeOwnAvatar(ctx context.Context, params *ChangeOwnAvatarParams, body ChangeOwnAvatarJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChangeOwnAvatarRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -882,6 +1259,38 @@ func (c *Client) PreviewOwnProfileWithBody(ctx context.Context, params *PreviewO
 // Synthesizes the caller's PublicProfile from unsaved draft fields and current academic facts without persisting changes.
 func (c *Client) PreviewOwnProfile(ctx context.Context, params *PreviewOwnProfileParams, body PreviewOwnProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPreviewOwnProfileRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AdoptOwnQQProfileWithBody performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request,
+// with any type of body and a specified content type.
+//
+// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+func (c *Client) AdoptOwnQQProfileWithBody(ctx context.Context, params *AdoptOwnQQProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAdoptOwnQQProfileRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AdoptOwnQQProfile performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request.
+// Takes a body of the `application/json` content type.
+//
+// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+func (c *Client) AdoptOwnQQProfile(ctx context.Context, params *AdoptOwnQQProfileParams, body AdoptOwnQQProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAdoptOwnQQProfileRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1192,6 +1601,230 @@ func NewProcessClosureRequest(server string, closureId openapi_types.UUID, param
 	return req, nil
 }
 
+// NewListNicknameReviewsRequest constructs an http.Request for the ListNicknameReviews method
+func NewListNicknameReviewsRequest(server string, params *ListNicknameReviewsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/admin/nickname-reviews")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uuid"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDecideNicknameReviewRequest calls the generic DecideNicknameReview builder with application/json body
+func NewDecideNicknameReviewRequest(server string, id openapi_types.UUID, params *DecideNicknameReviewParams, body DecideNicknameReviewJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDecideNicknameReviewRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewDecideNicknameReviewRequestWithBody constructs an http.Request for the DecideNicknameReview method, with any body, and a specified content type
+func NewDecideNicknameReviewRequestWithBody(server string, id openapi_types.UUID, params *DecideNicknameReviewParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/admin/nickname-reviews/%s/decisions", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-CSRF-Token", params.XCSRFToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-CSRF-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetProfileScreeningRequest constructs an http.Request for the GetProfileScreening method
+func NewGetProfileScreeningRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/admin/screening")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateProfileScreeningRequest calls the generic UpdateProfileScreening builder with application/json body
+func NewUpdateProfileScreeningRequest(server string, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateProfileScreeningRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateProfileScreeningRequestWithBody constructs an http.Request for the UpdateProfileScreening method, with any body, and a specified content type
+func NewUpdateProfileScreeningRequestWithBody(server string, params *UpdateProfileScreeningParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/admin/screening")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-CSRF-Token", params.XCSRFToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-CSRF-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewGetOwnProfileRequest constructs an http.Request for the GetOwnProfile method
 func NewGetOwnProfileRequest(server string) (*http.Request, error) {
 	var err error
@@ -1250,6 +1883,68 @@ func NewUpdateOwnProfileRequestWithBody(server string, params *UpdateOwnProfileP
 	}
 
 	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-CSRF-Token", params.XCSRFToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-CSRF-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewChangeOwnAvatarRequest calls the generic ChangeOwnAvatar builder with application/json body
+func NewChangeOwnAvatarRequest(server string, params *ChangeOwnAvatarParams, body ChangeOwnAvatarJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewChangeOwnAvatarRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewChangeOwnAvatarRequestWithBody constructs an http.Request for the ChangeOwnAvatar method, with any body, and a specified content type
+func NewChangeOwnAvatarRequestWithBody(server string, params *ChangeOwnAvatarParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/me/avatar")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -1479,6 +2174,68 @@ func NewPreviewOwnProfileRequestWithBody(server string, params *PreviewOwnProfil
 	return req, nil
 }
 
+// NewAdoptOwnQQProfileRequest calls the generic AdoptOwnQQProfile builder with application/json body
+func NewAdoptOwnQQProfileRequest(server string, params *AdoptOwnQQProfileParams, body AdoptOwnQQProfileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAdoptOwnQQProfileRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewAdoptOwnQQProfileRequestWithBody constructs an http.Request for the AdoptOwnQQProfile method, with any body, and a specified content type
+func NewAdoptOwnQQProfileRequestWithBody(server string, params *AdoptOwnQQProfileParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/me/qq-adoption")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-CSRF-Token", params.XCSRFToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-CSRF-Token", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewGetPublicProfileRequest constructs an http.Request for the GetPublicProfile method
 func NewGetPublicProfileRequest(server string, id openapi_types.UUID) (*http.Request, error) {
 	var err error
@@ -1619,6 +2376,36 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	ProcessClosureWithResponse(ctx context.Context, closureId openapi_types.UUID, params *ProcessClosureParams, reqEditors ...RequestEditorFn) (*ProcessClosureResponse, error)
 
+	// ListNicknameReviewsWithResponse performs a GET /api/v1/profiles/admin/nickname-reviews (the `ListNicknameReviews` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	ListNicknameReviewsWithResponse(ctx context.Context, params *ListNicknameReviewsParams, reqEditors ...RequestEditorFn) (*ListNicknameReviewsResponse, error)
+
+	// DecideNicknameReviewWithBodyWithResponse performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	DecideNicknameReviewWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideNicknameReviewResponse, error)
+
+	// DecideNicknameReviewWithResponse performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	DecideNicknameReviewWithResponse(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, body DecideNicknameReviewJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideNicknameReviewResponse, error)
+
+	// GetProfileScreeningWithResponse performs a GET /api/v1/profiles/admin/screening (the `GetProfileScreening` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetProfileScreeningWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetProfileScreeningResponse, error)
+
+	// UpdateProfileScreeningWithBodyWithResponse performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	UpdateProfileScreeningWithBodyWithResponse(ctx context.Context, params *UpdateProfileScreeningParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateProfileScreeningResponse, error)
+
+	// UpdateProfileScreeningWithResponse performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	UpdateProfileScreeningWithResponse(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProfileScreeningResponse, error)
+
 	// GetOwnProfileWithResponse performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -1633,6 +2420,20 @@ type ClientWithResponsesInterface interface {
 	// UpdateOwnProfileWithResponse performs a PUT /api/v1/profiles/me (the `UpdateOwnProfile` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	UpdateOwnProfileWithResponse(ctx context.Context, params *UpdateOwnProfileParams, body UpdateOwnProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateOwnProfileResponse, error)
+
+	// ChangeOwnAvatarWithBodyWithResponse performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	ChangeOwnAvatarWithBodyWithResponse(ctx context.Context, params *ChangeOwnAvatarParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeOwnAvatarResponse, error)
+
+	// ChangeOwnAvatarWithResponse performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+	ChangeOwnAvatarWithResponse(ctx context.Context, params *ChangeOwnAvatarParams, body ChangeOwnAvatarJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeOwnAvatarResponse, error)
 
 	// GetOwnClosureWithResponse performs a GET /api/v1/profiles/me/closure (the `GetOwnClosure` operationId) request.
 	//
@@ -1675,6 +2476,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Synthesizes the caller's PublicProfile from unsaved draft fields and current academic facts without persisting changes.
 	PreviewOwnProfileWithResponse(ctx context.Context, params *PreviewOwnProfileParams, body PreviewOwnProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewOwnProfileResponse, error)
+
+	// AdoptOwnQQProfileWithBodyWithResponse performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	AdoptOwnQQProfileWithBodyWithResponse(ctx context.Context, params *AdoptOwnQQProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptOwnQQProfileResponse, error)
+
+	// AdoptOwnQQProfileWithResponse performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+	AdoptOwnQQProfileWithResponse(ctx context.Context, params *AdoptOwnQQProfileParams, body AdoptOwnQQProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptOwnQQProfileResponse, error)
 
 	// GetPublicProfileWithResponse performs a GET /api/v1/profiles/{id} (the `GetPublicProfile` operationId) request.
 	//
@@ -2023,6 +2838,337 @@ func (r ProcessClosureResponse) ContentType() string {
 	return ""
 }
 
+type ListNicknameReviewsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NicknameReviewPage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListNicknameReviewsResponse) GetJSON200() *NicknameReviewPage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListNicknameReviewsResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListNicknameReviewsResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListNicknameReviewsResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r ListNicknameReviewsResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListNicknameReviewsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListNicknameReviewsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListNicknameReviewsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListNicknameReviewsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListNicknameReviewsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DecideNicknameReviewResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NicknameReviewReceipt
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON200() *NicknameReviewReceipt {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r DecideNicknameReviewResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r DecideNicknameReviewResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DecideNicknameReviewResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DecideNicknameReviewResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DecideNicknameReviewResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetProfileScreeningResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProfileScreeningSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetProfileScreeningResponse) GetJSON200() *ProfileScreeningSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetProfileScreeningResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetProfileScreeningResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetProfileScreeningResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r GetProfileScreeningResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetProfileScreeningResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetProfileScreeningResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProfileScreeningResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProfileScreeningResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetProfileScreeningResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateProfileScreeningResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProfileScreeningSettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *struct {
+		Code    string                   `json:"code"`
+		Current ProfileScreeningSettings `json:"current"`
+	}
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON200() *ProfileScreeningSettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON409() *struct {
+	Code    string                   `json:"code"`
+	Current ProfileScreeningSettings `json:"current"`
+} {
+	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r UpdateProfileScreeningResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateProfileScreeningResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateProfileScreeningResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateProfileScreeningResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateProfileScreeningResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetOwnProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2182,6 +3328,102 @@ func (r UpdateOwnProfileResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateOwnProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ChangeOwnAvatarResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Profile
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *struct {
+		Code    string  `json:"code"`
+		Current Profile `json:"current"`
+	}
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON200() *Profile {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON409() *struct {
+	Code    string  `json:"code"`
+	Current Profile `json:"current"`
+} {
+	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ChangeOwnAvatarResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ChangeOwnAvatarResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ChangeOwnAvatarResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ChangeOwnAvatarResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ChangeOwnAvatarResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2534,6 +3776,102 @@ func (r PreviewOwnProfileResponse) ContentType() string {
 	return ""
 }
 
+type AdoptOwnQQProfileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Profile
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *struct {
+		Code    string  `json:"code"`
+		Current Profile `json:"current"`
+	}
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON200() *Profile {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON409() *struct {
+	Code    string  `json:"code"`
+	Current Profile `json:"current"`
+} {
+	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r AdoptOwnQQProfileResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r AdoptOwnQQProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AdoptOwnQQProfileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AdoptOwnQQProfileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AdoptOwnQQProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetPublicProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2710,6 +4048,72 @@ func (c *ClientWithResponses) ProcessClosureWithResponse(ctx context.Context, cl
 	return ParseProcessClosureResponse(rsp)
 }
 
+// ListNicknameReviewsWithResponse performs a GET /api/v1/profiles/admin/nickname-reviews (the `ListNicknameReviews` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ListNicknameReviewsWithResponse(ctx context.Context, params *ListNicknameReviewsParams, reqEditors ...RequestEditorFn) (*ListNicknameReviewsResponse, error) {
+	rsp, err := c.ListNicknameReviews(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListNicknameReviewsResponse(rsp)
+}
+
+// DecideNicknameReviewWithBodyWithResponse performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) DecideNicknameReviewWithBodyWithResponse(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideNicknameReviewResponse, error) {
+	rsp, err := c.DecideNicknameReviewWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDecideNicknameReviewResponse(rsp)
+}
+
+// DecideNicknameReviewWithResponse performs a POST /api/v1/profiles/admin/nickname-reviews/{id}/decisions (the `DecideNicknameReview` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) DecideNicknameReviewWithResponse(ctx context.Context, id openapi_types.UUID, params *DecideNicknameReviewParams, body DecideNicknameReviewJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideNicknameReviewResponse, error) {
+	rsp, err := c.DecideNicknameReview(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDecideNicknameReviewResponse(rsp)
+}
+
+// GetProfileScreeningWithResponse performs a GET /api/v1/profiles/admin/screening (the `GetProfileScreening` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetProfileScreeningWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetProfileScreeningResponse, error) {
+	rsp, err := c.GetProfileScreening(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProfileScreeningResponse(rsp)
+}
+
+// UpdateProfileScreeningWithBodyWithResponse performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) UpdateProfileScreeningWithBodyWithResponse(ctx context.Context, params *UpdateProfileScreeningParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateProfileScreeningResponse, error) {
+	rsp, err := c.UpdateProfileScreeningWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateProfileScreeningResponse(rsp)
+}
+
+// UpdateProfileScreeningWithResponse performs a PUT /api/v1/profiles/admin/screening (the `UpdateProfileScreening` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) UpdateProfileScreeningWithResponse(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProfileScreeningResponse, error) {
+	rsp, err := c.UpdateProfileScreening(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateProfileScreeningResponse(rsp)
+}
+
 // GetOwnProfileWithResponse performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -2741,6 +4145,32 @@ func (c *ClientWithResponses) UpdateOwnProfileWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseUpdateOwnProfileResponse(rsp)
+}
+
+// ChangeOwnAvatarWithBodyWithResponse performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request,
+// with any type of body and a specified content type.
+//
+// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ChangeOwnAvatarWithBodyWithResponse(ctx context.Context, params *ChangeOwnAvatarParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChangeOwnAvatarResponse, error) {
+	rsp, err := c.ChangeOwnAvatarWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeOwnAvatarResponse(rsp)
+}
+
+// ChangeOwnAvatarWithResponse performs a PATCH /api/v1/profiles/me/avatar (the `ChangeOwnAvatar` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Updates only the current profile avatar selection by revision. A valid owner-uploaded profile_avatar version enters pending until approved and ready. An empty version clears the current and pending avatar. Nickname and other fields are preserved.
+func (c *ClientWithResponses) ChangeOwnAvatarWithResponse(ctx context.Context, params *ChangeOwnAvatarParams, body ChangeOwnAvatarJSONRequestBody, reqEditors ...RequestEditorFn) (*ChangeOwnAvatarResponse, error) {
+	rsp, err := c.ChangeOwnAvatar(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChangeOwnAvatarResponse(rsp)
 }
 
 // GetOwnClosureWithResponse performs a GET /api/v1/profiles/me/closure (the `GetOwnClosure` operationId) request.
@@ -2819,6 +4249,32 @@ func (c *ClientWithResponses) PreviewOwnProfileWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParsePreviewOwnProfileResponse(rsp)
+}
+
+// AdoptOwnQQProfileWithBodyWithResponse performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request,
+// with any type of body and a specified content type.
+//
+// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) AdoptOwnQQProfileWithBodyWithResponse(ctx context.Context, params *AdoptOwnQQProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptOwnQQProfileResponse, error) {
+	rsp, err := c.AdoptOwnQQProfileWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAdoptOwnQQProfileResponse(rsp)
+}
+
+// AdoptOwnQQProfileWithResponse performs a POST /api/v1/profiles/me/qq-adoption (the `AdoptOwnQQProfile` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Applies the selected fields from the current session-bound QQ Connect offer. The selected nickname is saved immediately. The selected avatar must complete the existing media review before activation. Failed avatar submission is reported without discarding a selected valid nickname. Replay the same request with its original key.
+func (c *ClientWithResponses) AdoptOwnQQProfileWithResponse(ctx context.Context, params *AdoptOwnQQProfileParams, body AdoptOwnQQProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptOwnQQProfileResponse, error) {
+	rsp, err := c.AdoptOwnQQProfile(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAdoptOwnQQProfileResponse(rsp)
 }
 
 // GetPublicProfileWithResponse performs a GET /api/v1/profiles/{id} (the `GetPublicProfile` operationId) request.
@@ -3119,6 +4575,274 @@ func ParseProcessClosureResponse(rsp *http.Response) (*ProcessClosureResponse, e
 	return response, nil
 }
 
+// ParseListNicknameReviewsResponse parses an HTTP response from a ListNicknameReviewsWithResponse call
+func ParseListNicknameReviewsResponse(rsp *http.Response) (*ListNicknameReviewsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListNicknameReviewsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NicknameReviewPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDecideNicknameReviewResponse parses an HTTP response from a DecideNicknameReviewWithResponse call
+func ParseDecideNicknameReviewResponse(rsp *http.Response) (*DecideNicknameReviewResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DecideNicknameReviewResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NicknameReviewReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetProfileScreeningResponse parses an HTTP response from a GetProfileScreeningWithResponse call
+func ParseGetProfileScreeningResponse(rsp *http.Response) (*GetProfileScreeningResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProfileScreeningResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProfileScreeningSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateProfileScreeningResponse parses an HTTP response from a UpdateProfileScreeningWithResponse call
+func ParseUpdateProfileScreeningResponse(rsp *http.Response) (*UpdateProfileScreeningResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateProfileScreeningResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProfileScreeningSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest struct {
+			Code    string                   `json:"code"`
+			Current ProfileScreeningSettings `json:"current"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOwnProfileResponse parses an HTTP response from a GetOwnProfileWithResponse call
 func ParseGetOwnProfileResponse(rsp *http.Response) (*GetOwnProfileResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -3221,6 +4945,84 @@ func ParseUpdateOwnProfileResponse(rsp *http.Response) (*UpdateOwnProfileRespons
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest struct {
+			Code    string  `json:"code"`
+			Current Profile `json:"current"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseChangeOwnAvatarResponse parses an HTTP response from a ChangeOwnAvatarWithResponse call
+func ParseChangeOwnAvatarResponse(rsp *http.Response) (*ChangeOwnAvatarResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ChangeOwnAvatarResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Profile
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest struct {
@@ -3517,6 +5319,84 @@ func ParsePreviewOwnProfileResponse(rsp *http.Response) (*PreviewOwnProfileRespo
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAdoptOwnQQProfileResponse parses an HTTP response from a AdoptOwnQQProfileWithResponse call
+func ParseAdoptOwnQQProfileResponse(rsp *http.Response) (*AdoptOwnQQProfileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AdoptOwnQQProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Profile
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest struct {
+			Code    string  `json:"code"`
+			Current Profile `json:"current"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
 		var dest Error
