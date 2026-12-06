@@ -1,7 +1,7 @@
 ---
 type: index
 status: Accepted
-updated: 2026-12-02
+updated: 2026-12-05
 ---
 
 # StuHelper Profiles
@@ -26,6 +26,12 @@ profiles 按 issuer 与 subject 保存本人昵称、头像引用、简介、公
 
 头像使用本人已就绪的 `profile_avatar` 媒体版本，传空字符串可清除头像。激活、替换和释放按账号串行。激活前保存清理意图，资料提交时同步确认已使用的引用。保存结果未知时先核对幂等回执，未释放的引用可通过 `FlushAvatarReleases` 重试。
 
+QQ 互联完成后，用户可选昵称、头像或跳过。`POST /api/v1/profiles/me/qq-adoption` 核对本人会话、短期候选和资料修订。用户以后可直接改昵称，也可通过 `PATCH /api/v1/profiles/me/avatar` 上传替换或清空头像。
+
+所有新昵称与头像先走同一套可配置的本地筛查。管理员分别启停两类规则，开启后选择通过、拒绝或转人工。昵称通过后直接保存，转人工留在工作台，当前昵称继续生效。头像经现有 Media 审核和存储就绪后自动切换，更新的头像选择取代旧候选。
+
+本人资料返回待审核或拒绝状态。QQ 头像提交失败时，已通过的昵称仍保存，头像状态显示失败。筛查设置和人工决定按当前授权操作，幂等回执可重放 24 小时，管理审计保留 12 个月。
+
 游客使用 `GET /api/v1/profiles/{id}` 读取已完成昵称的可见主页。学校、认证徽章、学院、署名评价和资料默认公开，年级默认关闭。接口按当前偏好过滤学校事实。事实源故障时仍可读取基础主页，`facts_state` 为 `unavailable`。
 
 游客使用 `GET /api/v1/profiles/{id}/avatar` 读取当前公开头像。宿主通过 `PublicAvatar` 查找可见主页已选中的头像，再由 media 核验并读取对应版本。
@@ -49,6 +55,12 @@ profiles 按 issuer 与 subject 保存本人昵称、头像引用、简介、公
 `InformationAuthority` 先检查 `profiles.information-query` 入口能力，再验证目标账号在请求学校或群的范围。入口无权返回拒绝，目标越权返回空结果。授权或事实不可用时返回 `ErrUnavailable`。宿主负责按当前权限核验范围并持久记录拒绝审计。
 
 字段白名单为 `nickname`、`avatar_version_id`、`bio`、`visibility` 和 `group_card_consent`，均为业务字段。接口拒绝敏感展开。档案、账号状态和最近资料事件时间来自同一个数据库快照。处理中或已关闭的账号标记 `Current=false`。[信息查询规格](https://github.com/StuHelper/stuhelper/blob/develop/docs/spec/information-query.md)
+
+`SearchDirectory` 是管理后台信息查询的宿主端口。它按不区分大小写的字面昵称子串或至少 8 位的公开 UUID 十六进制前缀查找当前有效账号。短 ID 为公开 UUID 的前 8 位，可能出现多个匹配。
+
+宿主先验证操作者权限，再传入实时对象范围校验。范围校验在结果限额之前执行。是否还有结果只依据获准账号判断，任一范围校验故障时整次返回暂不可用。宿主统一记录管理查询审计。
+
+`DirectoryByPrincipals` 可批量为已核验对象读取昵称和短 ID，也支持还未填写昵称的账号。处理中和已关闭账号不进入候选或补全结果。
 
 ## 业务账号注销
 

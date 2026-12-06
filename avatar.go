@@ -61,23 +61,6 @@ func avatarError(err error) error {
 	}
 }
 
-func (s *Service) updateWithAvatar(ctx context.Context, p Principal, key string, in Update) (Profile, error) {
-	if *in.AvatarVersionID != "" && !ValidAvatarVersionID(*in.AvatarVersionID) {
-		return Profile{}, ErrInput
-	}
-	ar, ok := s.repo.(AvatarRepository)
-	if !ok {
-		return Profile{}, ErrUnavailable
-	}
-	var out Profile
-	err := ar.WithAvatarOwner(ctx, p, func(locked context.Context) error {
-		var err error
-		out, err = s.applyAvatarUpdate(locked, ar, p, key, in)
-		return err
-	})
-	return out, err
-}
-
 func (s *Service) applyAvatarUpdate(ctx context.Context, ar AvatarRepository, p Principal, key string, in Update) (Profile, error) {
 	now := s.now()
 	if saved, found, err := ar.ReplayUpdate(ctx, p, key, in, now); err != nil || found {
@@ -96,7 +79,7 @@ func (s *Service) applyAvatarUpdate(ctx context.Context, ar AvatarRepository, p 
 	if err != nil {
 		return current, err
 	}
-	if current.Revision != in.Revision {
+	if in.pendingMatch == "" && current.Revision != in.Revision {
 		return current, ErrConflict
 	}
 	version := *in.AvatarVersionID

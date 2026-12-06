@@ -76,14 +76,16 @@ func DefaultVisibility() Visibility {
 }
 
 type Profile struct {
-	GroupCardConsent GroupCardConsent `json:"group_card_consent"`
-	ID               string           `json:"id"`
-	Nickname         string           `json:"nickname"`
-	NicknameRequired bool             `json:"nickname_required"`
-	AvatarVersionID  string           `json:"avatar_version_id,omitempty"`
-	Bio              string           `json:"bio"`
-	Visibility       Visibility       `json:"visibility"`
-	Revision         int64            `json:"revision"`
+	GroupCardConsent        GroupCardConsent `json:"group_card_consent"`
+	ID                      string           `json:"id"`
+	Nickname                string           `json:"nickname"`
+	NicknameRequired        bool             `json:"nickname_required"`
+	AvatarVersionID         string           `json:"avatar_version_id,omitempty"`
+	AvatarSubmissionState   string           `json:"avatar_submission_state,omitempty"`
+	NicknameSubmissionState string           `json:"nickname_submission_state,omitempty"`
+	Bio                     string           `json:"bio"`
+	Visibility              Visibility       `json:"visibility"`
+	Revision                int64            `json:"revision"`
 }
 type Update struct {
 	GroupCardConsent *GroupCardConsent `json:"group_card_consent,omitempty"`
@@ -92,6 +94,12 @@ type Update struct {
 	AvatarVersionID  *string           `json:"avatar_version_id,omitempty"`
 	Bio              *string           `json:"bio,omitempty"`
 	Visibility       *Visibility       `json:"visibility,omitempty"`
+
+	preserveNickname bool
+	avatarChoice     *AvatarChoice
+	nicknameChoice   *NicknameChoice
+	pendingMatch     string
+	requestDigest    string
 }
 type Affiliation struct {
 	SchoolID   string `json:"school_id,omitempty"`
@@ -127,6 +135,11 @@ type Service struct {
 	Information           InformationAuthority
 	GroupCards            GroupCardProvider
 	AvatarMedia           AvatarMedia
+	AvatarCandidates      AvatarCandidateStatus
+	QQOffers              QQProfileOffers
+	QQAvatarUploads       QQAvatarUploads
+	ScreeningEngine       ProfileScreeningEngine
+	ScreeningAuthority    ScreeningAuthority
 	repo                  Repository
 	Now                   func() time.Time
 	ClosureAuthority      ClosureAuthority
@@ -173,9 +186,22 @@ func (s *Service) Ensure(ctx context.Context, p Principal, name string) (Profile
 	if !p.Valid() {
 		return Profile{}, inputError("principal", "principal_invalid")
 	}
-	if name != "" {
-		if err := ValidateNickname(name); err != nil {
+	if name == "" {
+		return s.repo.Ensure(ctx, p, name)
+	}
+	if err := ValidateNickname(name); err != nil {
+		return Profile{}, err
+	}
+	if repo, ok := s.repo.(screeningRepository); ok {
+		if current, err := s.repo.Get(ctx, p); err == nil || !errors.Is(err, ErrNotFound) {
+			return current, err
+		}
+		choice, err := s.classifyNickname(ctx, p, name)
+		if err != nil {
 			return Profile{}, err
+		}
+		if choice.State != "" {
+			return repo.EnsureWithNickname(ctx, p, "", choice)
 		}
 	}
 	return s.repo.Ensure(ctx, p, name)
@@ -193,8 +219,12 @@ func (s *Service) Update(ctx context.Context, p Principal, key string, in Update
 	if in.Revision < 1 {
 		return Profile{}, inputError("revision", "revision_invalid")
 	}
-	if err := ValidateNickname(in.Nickname); err != nil {
-		return Profile{}, err
+	if in.Nickname != "" {
+		if err := ValidateNickname(in.Nickname); err != nil {
+			return Profile{}, err
+		}
+	} else if in.Bio == nil && in.Visibility == nil && in.GroupCardConsent == nil && in.AvatarVersionID == nil {
+		return Profile{}, ValidateNickname(in.Nickname)
 	}
 	if in.Bio != nil {
 		normalized := NormalizeBio(*in.Bio)
@@ -203,10 +233,29 @@ func (s *Service) Update(ctx context.Context, p Principal, key string, in Update
 		}
 		in.Bio = &normalized
 	}
-	if in.AvatarVersionID != nil {
-		return s.updateWithAvatar(ctx, p, key, in)
+	if in.AvatarVersionID != nil && *in.AvatarVersionID != "" && !ValidAvatarVersionID(*in.AvatarVersionID) {
+		return Profile{}, ErrInput
 	}
-	return s.saveUpdate(ctx, p, key, in)
+	write := func(ctx context.Context, repo AvatarRepository, current Profile, update Update) (Profile, error) {
+		if err := s.applyNicknamePolicy(ctx, p, current, &update, false); err != nil {
+			return Profile{}, err
+		}
+		if update.AvatarVersionID != nil {
+			return s.applyAvatarUpdate(ctx, repo, p, key, update)
+		}
+		return s.saveUpdate(ctx, p, key, update)
+	}
+	if _, supported := s.repo.(AvatarRepository); supported {
+		return s.withProfileChoice(ctx, p, key, in, write)
+	}
+	if in.AvatarVersionID != nil {
+		return Profile{}, ErrUnavailable
+	}
+	current, err := s.repo.Get(ctx, p)
+	if err != nil {
+		return current, err
+	}
+	return write(ctx, nil, current, in)
 }
 
 func (s *Service) saveUpdate(ctx context.Context, p Principal, key string, in Update) (Profile, error) {

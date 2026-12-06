@@ -374,7 +374,7 @@ func (r *Repository) advanceClosure(ctx context.Context, actor p.Principal, id, 
 			visibility, _ := json.Marshal(p.DefaultVisibility())
 			consent, _ := json.Marshal(p.GroupCardConsent{})
 			var rev int64
-			if e = tx.QueryRowContext(ctx, `UPDATE profiles.profiles SET account_state='closed',closed_account_at=$5,nickname='',bio='',avatar_version_id=NULL,visibility=$3,group_card_consent=$4,revision=revision+1 WHERE issuer=$1 AND subject=$2 RETURNING revision`, who.Issuer, who.Subject, visibility, consent, now).Scan(&rev); e != nil {
+			if e = tx.QueryRowContext(ctx, `UPDATE profiles.profiles SET account_state='closed',closed_account_at=$5,nickname='',bio='',avatar_version_id=NULL,avatar_pending_version_id=NULL,avatar_submission_state='',nickname_submission_state='',nickname_pending_id=NULL,nickname_pending_value=NULL,nickname_submitted_at=NULL,visibility=$3,group_card_consent=$4,revision=revision+1 WHERE issuer=$1 AND subject=$2 RETURNING revision`, who.Issuer, who.Subject, visibility, consent, now).Scan(&rev); e != nil {
 				return out, p.ErrUnavailable
 			}
 			if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.events(issuer,subject,revision,kind,created_at) VALUES($1,$2,$3,'closed',$4)`, who.Issuer, who.Subject, rev, now); e != nil {

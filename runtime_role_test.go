@@ -8,7 +8,7 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA profiles TO ` + role + `;
 GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA profiles TO ` + role + `;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA profiles TO ` + role + `;
-REVOKE UPDATE,DELETE ON profiles.requests,profiles.events,profiles.closure_requests,profiles.closure_events FROM ` + role + `;
+REVOKE UPDATE,DELETE ON profiles.requests,profiles.events,profiles.closure_requests,profiles.closure_events,profiles.screening_changes,profiles.nickname_review_decisions FROM ` + role + `;
 REVOKE UPDATE,DELETE,TRUNCATE ON profiles.closure_completions FROM ` + role + `;
 REVOKE DELETE ON profiles.closures FROM ` + role + `;
 GRANT EXECUTE ON FUNCTION profiles.expire_profile_request(text,text,text,timestamptz),

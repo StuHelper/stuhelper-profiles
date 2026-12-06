@@ -113,6 +113,15 @@ BEGIN
  );
  GET DIAGNOSTICS closure_requests_deleted = ROW_COUNT;
 
+ DELETE FROM profiles.screening_changes WHERE id IN (
+  SELECT id FROM profiles.screening_changes WHERE created_at<effective_time-interval '12 months'
+  ORDER BY created_at,id LIMIT batch_limit FOR UPDATE SKIP LOCKED
+ );
+ DELETE FROM profiles.nickname_review_decisions WHERE id IN (
+  SELECT id FROM profiles.nickname_review_decisions WHERE created_at<effective_time-interval '12 months'
+  ORDER BY created_at,id LIMIT batch_limit FOR UPDATE SKIP LOCKED
+ );
+
  SELECT ARRAY(
   SELECT id FROM profiles.closures WHERE state IN('closed','cancelled') AND retention_terminal_at<effective_time-interval '12 months'
   ORDER BY retention_terminal_at,id LIMIT batch_limit FOR UPDATE SKIP LOCKED
