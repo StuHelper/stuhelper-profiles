@@ -8,6 +8,7 @@
   },
   "scripts": {
     "check": "make check",
+    "check:docs": "stuhelper-check docs",
     "hooks": "lefthook install"
   },
   "devDependencies": {

@@ -11,6 +11,7 @@ check-generated:
 check: check-generated
 	test -n "$(STUHELPER_PROFILES_TEST_DSN)"
 	pnpm exec stuhelper-check repository
+	pnpm run check:docs
 	test -z "$$(gofmt -l .)"
 	go vet ./...
 	go test -race -count=1 ./...
