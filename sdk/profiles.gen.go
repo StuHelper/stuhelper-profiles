@@ -201,6 +201,42 @@ func (e ClosureRequestAcknowledgePointsForfeiture) Valid() bool {
 	}
 }
 
+// Defines values for GuardProblemChallengeLevel.
+const (
+	L1 GuardProblemChallengeLevel = "L1"
+	L2 GuardProblemChallengeLevel = "L2"
+	L3 GuardProblemChallengeLevel = "L3"
+)
+
+// Valid indicates whether the value is a known member of the GuardProblemChallengeLevel enum.
+func (e GuardProblemChallengeLevel) Valid() bool {
+	switch e {
+	case L1:
+		return true
+	case L2:
+		return true
+	case L3:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GuardProblemChallengeProvider.
+const (
+	TencentCaptcha GuardProblemChallengeProvider = "tencent_captcha"
+)
+
+// Valid indicates whether the value is a known member of the GuardProblemChallengeProvider enum.
+func (e GuardProblemChallengeProvider) Valid() bool {
+	switch e {
+	case TencentCaptcha:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NicknameReviewDecisionDecision.
 const (
 	NicknameReviewDecisionDecisionApprove NicknameReviewDecisionDecision = "approve"
@@ -502,6 +538,32 @@ type GroupCardConsent struct {
 	StudentId  bool `json:"student_id"`
 }
 
+// GuardProblem defines model for GuardProblem.
+type GuardProblem struct {
+	Challenge *struct {
+		CaptchaAppId string                        `json:"captcha_app_id"`
+		Category     string                        `json:"category"`
+		ExpiresAt    time.Time                     `json:"expires_at"`
+		Level        GuardProblemChallengeLevel    `json:"level"`
+		Nonce        string                        `json:"nonce"`
+		Provider     GuardProblemChallengeProvider `json:"provider"`
+	} `json:"challenge,omitempty"`
+	Code              string     `json:"code"`
+	RequestId         string     `json:"request_id"`
+	RetryAfterSeconds *int       `json:"retry_after_seconds,omitempty"`
+	RetryAt           *time.Time `json:"retry_at,omitempty"`
+	Status            int        `json:"status"`
+	Subcode           *string    `json:"subcode,omitempty"`
+	Title             string     `json:"title"`
+	Type              string     `json:"type"`
+}
+
+// GuardProblemChallengeLevel defines model for GuardProblem.Challenge.Level.
+type GuardProblemChallengeLevel string
+
+// GuardProblemChallengeProvider defines model for GuardProblem.Challenge.Provider.
+type GuardProblemChallengeProvider string
+
 // NicknameReviewDecision defines model for NicknameReviewDecision.
 type NicknameReviewDecision struct {
 	Decision NicknameReviewDecisionDecision `json:"decision"`
@@ -647,6 +709,19 @@ type PublicProfile struct {
 // PublicProfileFactsState Current academic facts; unavailable never prevents reading the basic profile.
 type PublicProfileFactsState string
 
+// PublicProfileLookup defines model for PublicProfileLookup.
+type PublicProfileLookup struct {
+	Items      []PublicProfileSummary `json:"items"`
+	MissingIds []openapi_types.UUID   `json:"missing_ids"`
+}
+
+// PublicProfileSummary defines model for PublicProfileSummary.
+type PublicProfileSummary struct {
+	AvatarVersionId *string            `json:"avatar_version_id,omitempty"`
+	Id              openapi_types.UUID `json:"id"`
+	Nickname        string             `json:"nickname"`
+}
+
 // QQAdoption defines model for QQAdoption.
 type QQAdoption struct {
 	// OfferToken Opaque QQ profile offer from the current completed QQ Connect session.
@@ -708,6 +783,15 @@ type UpdateProfileScreeningParams struct {
 	XCSRFToken     string `json:"X-CSRF-Token"`
 }
 
+// LookupPublicProfilesParams defines parameters for LookupPublicProfiles.
+type LookupPublicProfilesParams struct {
+	// Ids Comma-separated list of 1 to 100 public profile UUIDs.
+	Ids string `form:"ids" json:"ids"`
+
+	// IfNoneMatch Strong ETag validator returned by a previous 200 response.
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
 // UpdateOwnProfileParams defines parameters for UpdateOwnProfile.
 type UpdateOwnProfileParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
@@ -741,6 +825,12 @@ type PreviewOwnProfileParams struct {
 type AdoptOwnQQProfileParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 	XCSRFToken     string `json:"X-CSRF-Token"`
+}
+
+// GetPublicProfileParams defines parameters for GetPublicProfile.
+type GetPublicProfileParams struct {
+	// IfNoneMatch Strong ETag validator returned by a previous 200 response.
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
 }
 
 // DecideNicknameReviewJSONRequestBody defines body for DecideNicknameReview for application/json ContentType.
@@ -880,6 +970,11 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	UpdateProfileScreening(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// LookupPublicProfiles performs a GET /api/v1/profiles/lookup (the `LookupPublicProfiles` operationId) request.
+	//
+	// Batch read up to 100 deduplicated active public profile summaries (id, nickname, avatar_version_id) by UUID in a single request without triggering qualification lookups. Subject to host admission and access-guard enforcement.
+	LookupPublicProfiles(ctx context.Context, params *LookupPublicProfilesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetOwnProfile performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 	GetOwnProfile(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -952,7 +1047,7 @@ type ClientInterface interface {
 	// GetPublicProfile performs a GET /api/v1/profiles/{id} (the `GetPublicProfile` operationId) request.
 	//
 	// Guest-readable basic profile and current academic facts selected by the owner. Includes no real name, identity document, contact, account identifier or contribution content. Related content requires its own authorized endpoints; unfinished nickname profiles are not published.
-	GetPublicProfile(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetPublicProfile(ctx context.Context, id openapi_types.UUID, params *GetPublicProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetPublicProfileAvatar performs a GET /api/v1/profiles/{id}/avatar (the `GetPublicProfileAvatar` operationId) request.
 	//
@@ -1092,6 +1187,21 @@ func (c *Client) UpdateProfileScreeningWithBody(ctx context.Context, params *Upd
 // Takes a body of the `application/json` content type.
 func (c *Client) UpdateProfileScreening(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateProfileScreeningRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// LookupPublicProfiles performs a GET /api/v1/profiles/lookup (the `LookupPublicProfiles` operationId) request.
+//
+// Batch read up to 100 deduplicated active public profile summaries (id, nickname, avatar_version_id) by UUID in a single request without triggering qualification lookups. Subject to host admission and access-guard enforcement.
+func (c *Client) LookupPublicProfiles(ctx context.Context, params *LookupPublicProfilesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLookupPublicProfilesRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1304,8 +1414,8 @@ func (c *Client) AdoptOwnQQProfile(ctx context.Context, params *AdoptOwnQQProfil
 // GetPublicProfile performs a GET /api/v1/profiles/{id} (the `GetPublicProfile` operationId) request.
 //
 // Guest-readable basic profile and current academic facts selected by the owner. Includes no real name, identity document, contact, account identifier or contribution content. Related content requires its own authorized endpoints; unfinished nickname profiles are not published.
-func (c *Client) GetPublicProfile(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPublicProfileRequest(c.Server, id)
+func (c *Client) GetPublicProfile(ctx context.Context, id openapi_types.UUID, params *GetPublicProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPublicProfileRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1825,6 +1935,71 @@ func NewUpdateProfileScreeningRequestWithBody(server string, params *UpdateProfi
 	return req, nil
 }
 
+// NewLookupPublicProfilesRequest constructs an http.Request for the LookupPublicProfiles method
+func NewLookupPublicProfilesRequest(server string, params *LookupPublicProfilesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/lookup")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ids", params.Ids, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IfNoneMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetOwnProfileRequest constructs an http.Request for the GetOwnProfile method
 func NewGetOwnProfileRequest(server string) (*http.Request, error) {
 	var err error
@@ -2237,7 +2412,7 @@ func NewAdoptOwnQQProfileRequestWithBody(server string, params *AdoptOwnQQProfil
 }
 
 // NewGetPublicProfileRequest constructs an http.Request for the GetPublicProfile method
-func NewGetPublicProfileRequest(server string, id openapi_types.UUID) (*http.Request, error) {
+func NewGetPublicProfileRequest(server string, id openapi_types.UUID, params *GetPublicProfileParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2265,6 +2440,21 @@ func NewGetPublicProfileRequest(server string, id openapi_types.UUID) (*http.Req
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IfNoneMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "If-None-Match", *params.IfNoneMatch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-None-Match", headerParam0)
+		}
+
 	}
 
 	return req, nil
@@ -2406,6 +2596,13 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	UpdateProfileScreeningWithResponse(ctx context.Context, params *UpdateProfileScreeningParams, body UpdateProfileScreeningJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProfileScreeningResponse, error)
 
+	// LookupPublicProfilesWithResponse performs a GET /api/v1/profiles/lookup (the `LookupPublicProfiles` operationId) request.
+	//
+	// Batch read up to 100 deduplicated active public profile summaries (id, nickname, avatar_version_id) by UUID in a single request without triggering qualification lookups. Subject to host admission and access-guard enforcement.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	LookupPublicProfilesWithResponse(ctx context.Context, params *LookupPublicProfilesParams, reqEditors ...RequestEditorFn) (*LookupPublicProfilesResponse, error)
+
 	// GetOwnProfileWithResponse performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -2496,7 +2693,7 @@ type ClientWithResponsesInterface interface {
 	// Guest-readable basic profile and current academic facts selected by the owner. Includes no real name, identity document, contact, account identifier or contribution content. Related content requires its own authorized endpoints; unfinished nickname profiles are not published.
 	//
 	// Returns a wrapper object for the known response body format(s).
-	GetPublicProfileWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetPublicProfileResponse, error)
+	GetPublicProfileWithResponse(ctx context.Context, id openapi_types.UUID, params *GetPublicProfileParams, reqEditors ...RequestEditorFn) (*GetPublicProfileResponse, error)
 
 	// GetPublicProfileAvatarWithResponse performs a GET /api/v1/profiles/{id}/avatar (the `GetPublicProfileAvatar` operationId) request.
 	//
@@ -3163,6 +3360,114 @@ func (r UpdateProfileScreeningResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateProfileScreeningResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// LookupPublicProfilesResponse200Headers the declared response headers of an HTTP 200 response for LookupPublicProfiles
+type LookupPublicProfilesResponse200Headers struct {
+	CacheControl *string
+	ETag         *string
+	Vary         *string
+}
+
+// LookupPublicProfilesResponse304Headers the declared response headers of an HTTP 304 response for LookupPublicProfiles
+type LookupPublicProfilesResponse304Headers struct {
+	CacheControl *string
+	ETag         *string
+	Vary         *string
+}
+
+// LookupPublicProfilesResponse429Headers the declared response headers of an HTTP 429 response for LookupPublicProfiles
+type LookupPublicProfilesResponse429Headers struct {
+	RetryAfter *int
+}
+
+type LookupPublicProfilesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PublicProfileLookup
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *GuardProblem
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// ApplicationproblemJSON429 the response for an HTTP 429 `application/problem+json` response
+	ApplicationproblemJSON429 *GuardProblem
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *LookupPublicProfilesResponse200Headers
+	// Headers304 the parsed response headers for an HTTP 304 response
+	Headers304 *LookupPublicProfilesResponse304Headers
+	// Headers429 the parsed response headers for an HTTP 429 response
+	Headers429 *LookupPublicProfilesResponse429Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r LookupPublicProfilesResponse) GetJSON200() *PublicProfileLookup {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r LookupPublicProfilesResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r LookupPublicProfilesResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r LookupPublicProfilesResponse) GetApplicationproblemJSON403() *GuardProblem {
+	return r.ApplicationproblemJSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r LookupPublicProfilesResponse) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetApplicationproblemJSON429 returns the response for an HTTP 429 `application/problem+json` response
+func (r LookupPublicProfilesResponse) GetApplicationproblemJSON429() *GuardProblem {
+	return r.ApplicationproblemJSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r LookupPublicProfilesResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r LookupPublicProfilesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r LookupPublicProfilesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r LookupPublicProfilesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r LookupPublicProfilesResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -3872,6 +4177,20 @@ func (r AdoptOwnQQProfileResponse) ContentType() string {
 	return ""
 }
 
+// GetPublicProfileResponse200Headers the declared response headers of an HTTP 200 response for GetPublicProfile
+type GetPublicProfileResponse200Headers struct {
+	CacheControl *string
+	ETag         *string
+	Vary         *string
+}
+
+// GetPublicProfileResponse304Headers the declared response headers of an HTTP 304 response for GetPublicProfile
+type GetPublicProfileResponse304Headers struct {
+	CacheControl *string
+	ETag         *string
+	Vary         *string
+}
+
 type GetPublicProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3883,6 +4202,10 @@ type GetPublicProfileResponse struct {
 	JSON429 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetPublicProfileResponse200Headers
+	// Headers304 the parsed response headers for an HTTP 304 response
+	Headers304 *GetPublicProfileResponse304Headers
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -4114,6 +4437,19 @@ func (c *ClientWithResponses) UpdateProfileScreeningWithResponse(ctx context.Con
 	return ParseUpdateProfileScreeningResponse(rsp)
 }
 
+// LookupPublicProfilesWithResponse performs a GET /api/v1/profiles/lookup (the `LookupPublicProfiles` operationId) request.
+//
+// Batch read up to 100 deduplicated active public profile summaries (id, nickname, avatar_version_id) by UUID in a single request without triggering qualification lookups. Subject to host admission and access-guard enforcement.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) LookupPublicProfilesWithResponse(ctx context.Context, params *LookupPublicProfilesParams, reqEditors ...RequestEditorFn) (*LookupPublicProfilesResponse, error) {
+	rsp, err := c.LookupPublicProfiles(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLookupPublicProfilesResponse(rsp)
+}
+
 // GetOwnProfileWithResponse performs a GET /api/v1/profiles/me (the `GetOwnProfile` operationId) request.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4282,8 +4618,8 @@ func (c *ClientWithResponses) AdoptOwnQQProfileWithResponse(ctx context.Context,
 // Guest-readable basic profile and current academic facts selected by the owner. Includes no real name, identity document, contact, account identifier or contribution content. Related content requires its own authorized endpoints; unfinished nickname profiles are not published.
 //
 // Returns a wrapper object for the known response body format(s).
-func (c *ClientWithResponses) GetPublicProfileWithResponse(ctx context.Context, id openapi_types.UUID, reqEditors ...RequestEditorFn) (*GetPublicProfileResponse, error) {
-	rsp, err := c.GetPublicProfile(ctx, id, reqEditors...)
+func (c *ClientWithResponses) GetPublicProfileWithResponse(ctx context.Context, id openapi_types.UUID, params *GetPublicProfileParams, reqEditors ...RequestEditorFn) (*GetPublicProfileResponse, error) {
+	rsp, err := c.GetPublicProfile(ctx, id, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4838,6 +5174,138 @@ func ParseUpdateProfileScreeningResponse(rsp *http.Response) (*UpdateProfileScre
 		}
 		response.JSON503 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseLookupPublicProfilesResponse parses an HTTP response from a LookupPublicProfilesWithResponse call
+func ParseLookupPublicProfilesResponse(rsp *http.Response) (*LookupPublicProfilesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &LookupPublicProfilesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PublicProfileLookup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case rsp.StatusCode == 304:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case rsp.Header.Get("Content-Type") == "application/json" && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case rsp.Header.Get("Content-Type") == "application/problem+json" && rsp.StatusCode == 403:
+		var dest GuardProblem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case rsp.Header.Get("Content-Type") == "application/json" && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case rsp.Header.Get("Content-Type") == "application/problem+json" && rsp.StatusCode == 429:
+		var dest GuardProblem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers LookupPublicProfilesResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		if values := rsp.Header.Values("Vary"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Vary", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Vary = &value
+		}
+		response.Headers200 = &headers
+	case rsp.StatusCode == 304:
+		var headers LookupPublicProfilesResponse304Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		if values := rsp.Header.Values("Vary"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Vary", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Vary = &value
+		}
+		response.Headers304 = &headers
+	case rsp.StatusCode == 429:
+		var headers LookupPublicProfilesResponse429Headers
+		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
+			var value int
+			if err := runtime.BindStyledParameterWithOptions("simple", "Retry-After", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.RetryAfter = &value
+		}
+		response.Headers429 = &headers
 	}
 
 	return response, nil
@@ -5438,6 +5906,9 @@ func ParseGetPublicProfileResponse(rsp *http.Response) (*GetPublicProfileRespons
 		}
 		response.JSON200 = &dest
 
+	case rsp.StatusCode == 304:
+		break // No content-type
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5459,6 +5930,57 @@ func ParseGetPublicProfileResponse(rsp *http.Response) (*GetPublicProfileRespons
 		}
 		response.JSON503 = &dest
 
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetPublicProfileResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		if values := rsp.Header.Values("Vary"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Vary", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Vary = &value
+		}
+		response.Headers200 = &headers
+	case rsp.StatusCode == 304:
+		var headers GetPublicProfileResponse304Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		if values := rsp.Header.Values("Vary"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Vary", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Vary = &value
+		}
+		response.Headers304 = &headers
 	}
 
 	return response, nil

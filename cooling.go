@@ -14,6 +14,7 @@ type CoolingIntent struct {
 	Owner          Principal
 	ClosureID, Key string
 	Cancelled      bool
+	CoolingSeconds int
 }
 
 type coolingRepository interface {
@@ -24,6 +25,18 @@ type coolingRepository interface {
 }
 
 func (s *Service) applyCooling(ctx context.Context, r coolingRepository, item CoolingIntent) (Closure, error) {
+	var cooling time.Duration
+	if !item.Cancelled {
+		if item.CoolingSeconds > 0 {
+			cooling = time.Duration(item.CoolingSeconds) * time.Second
+		} else {
+			var err error
+			cooling, err = s.ClosureCoolingDuration(ctx)
+			if err != nil {
+				return Closure{}, err
+			}
+		}
+	}
 	call, stop := context.WithTimeout(ctx, 3*time.Second)
 	err := s.CoolingControl.SetCooling(call, item.Owner, item.ClosureID, item.Cancelled)
 	stop()
@@ -36,7 +49,7 @@ func (s *Service) applyCooling(ctx context.Context, r coolingRepository, item Co
 		}
 		return Closure{}, nil
 	}
-	return r.ChangeCooling(ctx, item.Owner, item.Key, "request", "", s.now())
+	return r.ChangeCooling(WithClosureCoolingDuration(ctx, cooling), item.Owner, item.Key, "request", "", s.now())
 }
 
 // ReconcileCooling resumes requests interrupted between modules. The repository
