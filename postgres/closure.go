@@ -101,6 +101,53 @@ func (r *Repository) ReleaseClosureStep(ctx context.Context, id, lease string) e
 	return nil
 }
 
+func (r *Repository) LookupClosureRequest(ctx context.Context, actor p.Principal, key, action, id string, now time.Time) (p.Closure, bool, error) {
+	var out p.Closure
+	tx, e := r.DB.BeginTx(ctx, nil)
+	if e != nil {
+		return out, false, p.ErrUnavailable
+	}
+	defer tx.Rollback()
+	lockKey, _ := json.Marshal(actor)
+	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,734125))`, string(lockKey)); e != nil {
+		return out, false, p.ErrUnavailable
+	}
+	if _, e = tx.ExecContext(ctx, `SELECT profiles.expire_closure_request($1,$2,$3,$4)`, actor.Issuer, actor.Subject, key, now); e != nil {
+		return out, false, p.ErrUnavailable
+	}
+	var savedAction, target string
+	var raw []byte
+	e = tx.QueryRowContext(ctx, `SELECT action,target,result FROM profiles.closure_requests WHERE actor_issuer=$1 AND actor_subject=$2 AND key=$3`, actor.Issuer, actor.Subject, key).Scan(&savedAction, &target, &raw)
+	if errors.Is(e, sql.ErrNoRows) {
+		return out, false, nil
+	}
+	if e != nil {
+		return out, false, p.ErrUnavailable
+	}
+	if savedAction != action || target != id {
+		return out, true, p.ErrConflict
+	}
+	if json.Unmarshal(raw, &out) != nil {
+		return out, true, p.ErrUnavailable
+	}
+	v, e := closureScan(tx.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE id=$1`, out.ID))
+	if e != nil {
+		return out, true, e
+	}
+	if action != "approve" {
+		var state string
+		if e = tx.QueryRowContext(ctx, `SELECT account_state FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, v.Owner.Issuer, v.Owner.Subject).Scan(&state); errors.Is(e, sql.ErrNoRows) {
+			return out, true, p.ErrNotFound
+		} else if e != nil {
+			return out, true, p.ErrUnavailable
+		}
+		if state != "active" {
+			return out, true, p.ErrClosed
+		}
+	}
+	return v.Closure, true, nil
+}
+
 func (r *Repository) ChangeClosure(ctx context.Context, actor p.Principal, key, action, id string, now time.Time) (p.Closure, error) {
 	return r.changeClosure(ctx, actor, key, action, id, now, false)
 }
@@ -191,6 +238,9 @@ func (r *Repository) changeClosure(ctx context.Context, actor p.Principal, key, 
 		if cooling {
 			e = tx.QueryRowContext(ctx, `DELETE FROM profiles.cooling_intents WHERE issuer=$1 AND subject=$2 AND request_key=$3 AND NOT cancelled RETURNING closure_id`, actor.Issuer, actor.Subject, key).Scan(&out.ID)
 		} else {
+			if coolErr := p.ClosureCoolingErrorFor(ctx); coolErr != nil {
+				return out, coolErr
+			}
 			e = tx.QueryRowContext(ctx, `SELECT gen_random_uuid()::text`).Scan(&out.ID)
 		}
 		if e != nil {
@@ -200,7 +250,7 @@ func (r *Repository) changeClosure(ctx context.Context, actor p.Principal, key, 
 		out.State = "cooling"
 		out.Revision = 1
 		out.RequestedAt = now
-		out.CoolingEndsAt = now.Add(7 * 24 * time.Hour)
+		out.CoolingEndsAt = now.Add(p.ClosureCoolingDurationFor(ctx))
 		out.CompletedSteps = []string{}
 		out.PointsPolicy = p.PointsPolicy
 	} else {

@@ -256,6 +256,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/profiles/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Batch read up to 100 deduplicated active public profile summaries (id, nickname, avatar_version_id) by UUID in a single request without triggering qualification lookups. Subject to host admission and access-guard enforcement. */
+        get: operations["lookupPublicProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -471,6 +488,39 @@ export interface components {
             id: string;
             /** @enum {string} */
             decision: "approve" | "reject";
+        };
+        GuardProblem: {
+            /** Format: uri */
+            type: string;
+            title: string;
+            status: number;
+            code: string;
+            subcode?: string;
+            request_id: string;
+            retry_after_seconds?: number;
+            /** Format: date-time */
+            retry_at?: string;
+            challenge?: {
+                nonce: string;
+                /** @enum {string} */
+                provider: "tencent_captcha";
+                /** @enum {string} */
+                level: "L1" | "L2" | "L3";
+                captcha_app_id: string;
+                category: string;
+                /** Format: date-time */
+                expires_at: string;
+            };
+        };
+        PublicProfileSummary: {
+            /** Format: uuid */
+            id: string;
+            nickname: string;
+            avatar_version_id?: string;
+        };
+        PublicProfileLookup: {
+            items: components["schemas"]["PublicProfileSummary"][];
+            missing_ids: string[];
         };
     };
     responses: never;
@@ -899,7 +949,10 @@ export interface operations {
     getPublicProfile: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -910,11 +963,30 @@ export interface operations {
             /** @description Public basic profile */
             200: {
                 headers: {
+                    /** @description Conditional revalidation directive (private, no-cache). */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["PublicProfile"];
                 };
+            };
+            /** @description Not Modified — current representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Conditional revalidation directive (private, no-cache). */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Profile unavailable */
             404: {
@@ -1862,6 +1934,91 @@ export interface operations {
                 };
             };
             /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    lookupPublicProfiles: {
+        parameters: {
+            query: {
+                /** @description Comma-separated list of 1 to 100 public profile UUIDs. */
+                ids: string;
+            };
+            header?: {
+                /** @description Strong ETag validator returned by a previous 200 response. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matched public profiles and missing UUIDs */
+            200: {
+                headers: {
+                    /** @description Conditional revalidation directive (private, no-cache). */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicProfileLookup"];
+                };
+            };
+            /** @description Not Modified — current representation matches If-None-Match. */
+            304: {
+                headers: {
+                    /** @description Conditional revalidation directive (private, no-cache). */
+                    "Cache-Control"?: string;
+                    /** @description Strong entity tag for the current authorized representation. */
+                    ETag?: string;
+                    /** @description Headers that vary the representation. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid lookup parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access denied or Guard challenge required (application/problem+json with subcode=challenge_required). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["GuardProblem"];
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 请求过于频繁，稍后重试 */
+            429: {
+                headers: {
+                    /** @description 距离可重试的剩余秒数。 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["GuardProblem"];
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

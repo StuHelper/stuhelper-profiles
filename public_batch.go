@@ -203,6 +203,73 @@ func (s *Service) PublicByIDs(ctx context.Context, ids []string) (map[string]Pub
 	return out, nil
 }
 
+// PublicProfileSummary is the lean nickname and avatar projection returned by
+// GET /api/v1/profiles/lookup for DataLoader batch hydration without resolving
+// full profile bios, visibility preferences, or qualification affiliations.
+type PublicProfileSummary struct {
+	ID              string `json:"id"`
+	Nickname        string `json:"nickname"`
+	AvatarVersionID string `json:"avatar_version_id,omitempty"`
+}
+
+// PublicProfileLookup is the bounded batch response for GET /api/v1/profiles/lookup.
+type PublicProfileLookup struct {
+	Items      []PublicProfileSummary `json:"items"`
+	MissingIDs []string               `json:"missing_ids"`
+}
+
+// LookupPublicProfiles resolves 1..100 public profile UUIDs in one batch query,
+// projecting only summary fields (ID, nickname, avatar short identifier) and
+// preserving deterministic ordering so responses yield stable ETags.
+func (s *Service) LookupPublicProfiles(ctx context.Context, ids []string) (PublicProfileLookup, error) {
+	if len(ids) < 1 || len(ids) > maxPublicBatchSize {
+		return PublicProfileLookup{}, ErrInput
+	}
+	seen := make(map[string]struct{}, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if !validUUID(id) {
+			return PublicProfileLookup{}, ErrInput
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	r, ok := s.repo.(PublicBatchRepository)
+	if !ok {
+		return PublicProfileLookup{}, ErrUnavailable
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	records, err := r.PublicByIDs(dbCtx, unique)
+	cancel()
+	if err != nil {
+		return PublicProfileLookup{}, err
+	}
+	byID := make(map[string]PublicProfileSummary, len(records))
+	for _, rec := range records {
+		byID[rec.Profile.ID] = PublicProfileSummary{
+			ID:              rec.Profile.ID,
+			Nickname:        rec.Profile.Nickname,
+			AvatarVersionID: rec.Profile.AvatarVersionID,
+		}
+	}
+	out := PublicProfileLookup{
+		Items:      make([]PublicProfileSummary, 0, len(byID)),
+		MissingIDs: make([]string, 0),
+	}
+	for _, id := range unique {
+		if summary, ok := byID[id]; ok {
+			out.Items = append(out.Items, summary)
+		} else {
+			out.MissingIDs = append(out.MissingIDs, id)
+		}
+	}
+	return out, nil
+}
+
 // ReviewAuthor contains only the fields used for review attribution and
 // department disclosure. Closed accounts carry no profile values.
 type ReviewAuthor struct {

@@ -123,6 +123,12 @@ func (s *Service) OwnClosure(ctx context.Context, p Principal) (Closure, error) 
 	}
 	return r.CurrentClosure(ctx, p)
 }
+
+type closureReplayLookup interface {
+	LookupClosureRequest(context.Context, Principal, string, string, string, time.Time) (Closure, bool, error)
+	LookupCoolingIntent(context.Context, Principal, string) (CoolingIntent, bool, error)
+}
+
 func (s *Service) RequestClosure(ctx context.Context, p Principal, key string, acknowledged bool) (Closure, error) {
 	if !p.Valid() || !validClosureKey(key) || !acknowledged {
 		return Closure{}, ErrInput
@@ -130,6 +136,35 @@ func (s *Service) RequestClosure(ctx context.Context, p Principal, key string, a
 	r, e := s.closureRepository()
 	if e != nil {
 		return Closure{}, e
+	}
+	now := s.now()
+	if lookup, ok := r.(closureReplayLookup); ok {
+		existing, found, err := lookup.LookupClosureRequest(ctx, p, key, "request", "", now)
+		if err != nil {
+			return Closure{}, err
+		}
+		if found {
+			return existing, nil
+		}
+		if s.CoolingControl != nil {
+			work, ok := r.(coolingRepository)
+			if !ok {
+				return Closure{}, ErrUnavailable
+			}
+			intent, found, err := lookup.LookupCoolingIntent(ctx, p, key)
+			if err != nil {
+				return Closure{}, err
+			}
+			if found && intent.CoolingSeconds > 0 {
+				return s.applyCooling(ctx, work, intent)
+			}
+		}
+	}
+	cooling, coolErr := s.ClosureCoolingDuration(ctx)
+	if coolErr != nil {
+		ctx = WithClosureCoolingError(ctx, coolErr)
+	} else {
+		ctx = WithClosureCoolingDuration(ctx, cooling)
 	}
 	if s.CoolingControl != nil {
 		work, ok := r.(coolingRepository)

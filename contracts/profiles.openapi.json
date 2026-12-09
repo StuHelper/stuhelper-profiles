@@ -243,6 +243,16 @@
               }
             }
           },
+          "404": {
+            "description": "Owner-uploaded avatar version unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Revision or idempotency conflict. Current profile lets the caller choose how to resolve it.",
             "content": {
@@ -277,16 +287,6 @@
           },
           "503": {
             "description": "Dependency unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Owner-uploaded avatar version unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -378,6 +378,16 @@
               }
             }
           },
+          "404": {
+            "description": "Missing, expired, or unavailable QQ profile offer for the current account and session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Revision or idempotency conflict. Current profile lets the caller choose how to resolve it.",
             "content": {
@@ -412,16 +422,6 @@
           },
           "503": {
             "description": "Dependency unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Missing, expired, or unavailable QQ profile offer for the current account and session",
             "content": {
               "application/json": {
                 "schema": {
@@ -586,6 +586,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
           }
         ],
         "responses": {
@@ -595,6 +605,49 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PublicProfile"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Conditional revalidation directive (private, no-cache).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Conditional revalidation directive (private, no-cache).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1830,6 +1883,16 @@
               }
             }
           },
+          "404": {
+            "description": "Nickname proposal unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Proposal no longer pending or idempotency conflict",
             "content": {
@@ -1852,16 +1915,6 @@
           },
           "503": {
             "description": "Dependency unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nickname proposal unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -1915,6 +1968,150 @@
             "sessionCookie": []
           }
         ]
+      }
+    },
+    "/api/v1/profiles/lookup": {
+      "get": {
+        "operationId": "lookupPublicProfiles",
+        "description": "Batch read up to 100 deduplicated active public profile summaries (id, nickname, avatar_version_id) by UUID in a single request without triggering qualification lookups. Subject to host admission and access-guard enforcement.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "description": "Comma-separated list of 1 to 100 public profile UUIDs.",
+            "schema": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 4000
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag validator returned by a previous 200 response.",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matched public profiles and missing UUIDs",
+            "headers": {
+              "Cache-Control": {
+                "description": "Conditional revalidation directive (private, no-cache).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProfileLookup"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified — current representation matches If-None-Match.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Conditional revalidation directive (private, no-cache).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong entity tag for the current authorized representation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Headers that vary the representation.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid lookup parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied or Guard challenge required (application/problem+json with subcode=challenge_required).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardProblem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁，稍后重试",
+            "headers": {
+              "Retry-After": {
+                "description": "距离可重试的剩余秒数。",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardProblem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -2610,6 +2807,132 @@
               "approve",
               "reject"
             ]
+          }
+        }
+      },
+      "GuardProblem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code",
+          "request_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "subcode": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "retry_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "challenge": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nonce",
+              "provider",
+              "level",
+              "captcha_app_id",
+              "category",
+              "expires_at"
+            ],
+            "properties": {
+              "nonce": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "tencent_captcha"
+                ]
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "L1",
+                  "L2",
+                  "L3"
+                ]
+              },
+              "captcha_app_id": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "PublicProfileSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "nickname"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "avatar_version_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PublicProfileLookup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "missing_ids"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PublicProfileSummary"
+            }
+          },
+          "missing_ids": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       }

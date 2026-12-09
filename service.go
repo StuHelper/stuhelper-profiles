@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/StuHelper/stuhelper-platform/policy"
 )
 
 var (
@@ -147,6 +149,7 @@ type Service struct {
 	ClosureEffects        ClosureEffects
 	CoolingControl        CoolingControl
 	Facts                 PublicFacts
+	Policies              *policy.Store
 	closureMu             sync.Mutex
 	closureTurns          map[string]chan struct{}
 	dueClosureMu          sync.Mutex

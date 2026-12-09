@@ -14,11 +14,43 @@ const coolingSchema = `
 CREATE TABLE IF NOT EXISTS profiles.cooling_intents(
  closure_id text PRIMARY KEY, issuer text NOT NULL, subject text NOT NULL,
  request_key text NOT NULL, cancelled boolean NOT NULL DEFAULT false,
- retry_at timestamptz NOT NULL DEFAULT statement_timestamp()
+ retry_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+ cooling_seconds integer
 );
+ALTER TABLE profiles.cooling_intents ADD COLUMN IF NOT EXISTS cooling_seconds integer;
 CREATE UNIQUE INDEX IF NOT EXISTS cooling_preparation_owner ON profiles.cooling_intents(issuer,subject) WHERE NOT cancelled;
 CREATE INDEX IF NOT EXISTS cooling_intent_due ON profiles.cooling_intents(retry_at,closure_id);
 `
+
+func (r *Repository) LookupCoolingIntent(ctx context.Context, owner p.Principal, key string) (p.CoolingIntent, bool, error) {
+	item := p.CoolingIntent{Owner: owner, Key: key}
+	var state string
+	err := r.DB.QueryRowContext(ctx, `SELECT account_state FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, owner.Issuer, owner.Subject).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item, false, nil
+	}
+	if err != nil {
+		return item, false, p.ErrUnavailable
+	}
+	if state != "active" {
+		return item, true, p.ErrClosed
+	}
+	var existingID, stored string
+	var existingSeconds int
+	err = r.DB.QueryRowContext(ctx, `SELECT closure_id,request_key,COALESCE(cooling_seconds,0) FROM profiles.cooling_intents WHERE issuer=$1 AND subject=$2 AND NOT cancelled`, owner.Issuer, owner.Subject).Scan(&existingID, &stored, &existingSeconds)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item, false, nil
+	}
+	if err != nil {
+		return item, false, p.ErrUnavailable
+	}
+	if stored != key {
+		return item, true, p.ErrConflict
+	}
+	item.ClosureID = existingID
+	item.CoolingSeconds = existingSeconds
+	return item, true, nil
+}
 
 func (r *Repository) PrepareCooling(ctx context.Context, owner p.Principal, key string, now time.Time) (p.CoolingIntent, error) {
 	item := p.CoolingIntent{Owner: owner, Key: key}
@@ -59,9 +91,29 @@ func (r *Repository) PrepareCooling(ctx context.Context, owner p.Principal, key 
 	if prior {
 		return item, p.ErrConflict
 	}
-	var stored string
-	err = tx.QueryRowContext(ctx, `INSERT INTO profiles.cooling_intents(closure_id,issuer,subject,request_key) VALUES(gen_random_uuid()::text,$1,$2,$3)
-      ON CONFLICT(issuer,subject) WHERE NOT cancelled DO UPDATE SET issuer=excluded.issuer RETURNING closure_id,request_key`, owner.Issuer, owner.Subject, key).Scan(&item.ClosureID, &stored)
+	var existingID, stored string
+	var existingSeconds int
+	err = tx.QueryRowContext(ctx, `SELECT closure_id,request_key,COALESCE(cooling_seconds,0) FROM profiles.cooling_intents WHERE issuer=$1 AND subject=$2 AND NOT cancelled FOR UPDATE`, owner.Issuer, owner.Subject).Scan(&existingID, &stored, &existingSeconds)
+	if err == nil {
+		if stored != key {
+			return item, p.ErrConflict
+		}
+		item.ClosureID = existingID
+		item.CoolingSeconds = existingSeconds
+		if err := tx.Commit(); err != nil {
+			return item, p.ErrUnavailable
+		}
+		return item, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return item, p.ErrUnavailable
+	}
+	if coolErr := p.ClosureCoolingErrorFor(ctx); coolErr != nil {
+		return item, coolErr
+	}
+	coolingSeconds := int(p.ClosureCoolingDurationFor(ctx) / time.Second)
+	err = tx.QueryRowContext(ctx, `INSERT INTO profiles.cooling_intents(closure_id,issuer,subject,request_key,cooling_seconds) VALUES(gen_random_uuid()::text,$1,$2,$3,$4)
+      ON CONFLICT(issuer,subject) WHERE NOT cancelled DO UPDATE SET issuer=excluded.issuer RETURNING closure_id,request_key,COALESCE(cooling_seconds,0)`, owner.Issuer, owner.Subject, key, coolingSeconds).Scan(&item.ClosureID, &stored, &item.CoolingSeconds)
 	if err != nil {
 		return item, p.ErrUnavailable
 	}
@@ -76,7 +128,7 @@ func (r *Repository) PrepareCooling(ctx context.Context, owner p.Principal, key 
 
 func (r *Repository) PendingCooling(ctx context.Context, limit int) ([]p.CoolingIntent, error) {
 	rows, err := r.DB.QueryContext(ctx, `WITH due AS (SELECT closure_id FROM profiles.cooling_intents WHERE retry_at<=statement_timestamp() ORDER BY retry_at,closure_id LIMIT $1 FOR UPDATE SKIP LOCKED)
- UPDATE profiles.cooling_intents i SET retry_at=statement_timestamp()+interval '1 minute' FROM due WHERE i.closure_id=due.closure_id RETURNING i.issuer,i.subject,i.closure_id,i.request_key,i.cancelled`, limit)
+ UPDATE profiles.cooling_intents i SET retry_at=statement_timestamp()+interval '1 minute' FROM due WHERE i.closure_id=due.closure_id RETURNING i.issuer,i.subject,i.closure_id,i.request_key,i.cancelled,COALESCE(i.cooling_seconds,0)`, limit)
 	if err != nil {
 		return nil, p.ErrUnavailable
 	}
@@ -84,7 +136,7 @@ func (r *Repository) PendingCooling(ctx context.Context, limit int) ([]p.Cooling
 	var items []p.CoolingIntent
 	for rows.Next() {
 		var item p.CoolingIntent
-		if err := rows.Scan(&item.Owner.Issuer, &item.Owner.Subject, &item.ClosureID, &item.Key, &item.Cancelled); err != nil {
+		if err := rows.Scan(&item.Owner.Issuer, &item.Owner.Subject, &item.ClosureID, &item.Key, &item.Cancelled, &item.CoolingSeconds); err != nil {
 			return nil, p.ErrUnavailable
 		}
 		items = append(items, item)
