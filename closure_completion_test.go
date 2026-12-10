@@ -2,9 +2,9 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"testing"
 	"time"
@@ -19,21 +19,21 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 	name := fmt.Sprintf("profiles_completion_%d", time.Now().UnixNano())
-	if _, err = db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err = db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
 	role := name + "_runtime"
 	t.Cleanup(func() {
-		db.Exec(`DROP DATABASE ` + name + ` WITH (FORCE)`)
-		db.Exec(`DROP ROLE IF EXISTS ` + role)
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH (FORCE)`)
+		db.Exec(ctx, `DROP ROLE IF EXISTS `+role)
 	})
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,15 +41,15 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 	if err = postgres.Migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = owner.Exec(runtimeRoleSQL(role)); err != nil {
+	if _, err = owner.Exec(ctx, runtimeRoleSQL(role)); err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	runtime, err := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { runtime.Close() })
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	service, err := p.New(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -81,13 +81,13 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 	if value, err := service.ProcessClosure(ctx, admin, "disabled", disabledID); err != nil || value.State != "closed" {
 		t.Fatal(value, err)
 	}
-	if _, err := owner.Exec(`REVOKE EXECUTE ON FUNCTION profiles.ack_closure_completion(text) FROM ` + role); err != nil {
+	if _, err := owner.Exec(ctx, `REVOKE EXECUTE ON FUNCTION profiles.ack_closure_completion(text) FROM `+role); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.EnableClosureCompletions(ctx); !errors.Is(err, p.ErrUnavailable) {
 		t.Fatal("enabled without acknowledgment grant", err)
 	}
-	if _, err := owner.Exec(`GRANT EXECUTE ON FUNCTION profiles.ack_closure_completion(text) TO ` + role); err != nil {
+	if _, err := owner.Exec(ctx, `GRANT EXECUTE ON FUNCTION profiles.ack_closure_completion(text) TO `+role); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.EnableClosureCompletions(ctx); err != nil {
@@ -99,7 +99,7 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 
 	// Force a failure at the enqueue step and verify that the completed progress
 	// rolls back with the event, then retry using the original operation key.
-	if _, err := owner.Exec(`ALTER TABLE profiles.closure_completions ADD CONSTRAINT fixture_reject CHECK (subject <> 'retry')`); err != nil {
+	if _, err := owner.Exec(ctx, `ALTER TABLE profiles.closure_completions ADD CONSTRAINT fixture_reject CHECK (subject <> 'retry')`); err != nil {
 		t.Fatal(err)
 	}
 	retryOwner, retryID := openClosure("retry")
@@ -113,7 +113,7 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 	if items, err := repo.PendingClosureCompletions(ctx, "", 1); err != nil || len(items) != 0 {
 		t.Fatal("enqueue failure wrote a completion", items, err)
 	}
-	if _, err := owner.Exec(`ALTER TABLE profiles.closure_completions DROP CONSTRAINT fixture_reject`); err != nil {
+	if _, err := owner.Exec(ctx, `ALTER TABLE profiles.closure_completions DROP CONSTRAINT fixture_reject`); err != nil {
 		t.Fatal(err)
 	}
 	if result, err := service.ProcessClosure(ctx, admin, "retry", retryID); err != nil || result.State != "closed" {
@@ -123,13 +123,13 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 	if result, err := service.ProcessClosure(ctx, admin, "peer", peerID); err != nil || result.State != "closed" {
 		t.Fatal(result, err)
 	}
-	if _, err := runtime.Exec(`DELETE FROM profiles.closure_completions WHERE closure_id=$1`, retryID); err == nil {
+	if _, err := runtime.Exec(ctx, `DELETE FROM profiles.closure_completions WHERE closure_id=$1`, retryID); err == nil {
 		t.Fatal("runtime could directly delete a completion")
 	}
 
 	// Simulate old terminal histories whose independent 12-month retention
 	// elapsed while the host was unavailable, without changing the DB clock.
-	if _, err := owner.Exec(`
+	if _, err := owner.Exec(ctx, `
  ALTER TABLE profiles.closures DISABLE TRIGGER profiles_closures_guard_row;
  UPDATE profiles.closures SET retention_terminal_at=updated_at WHERE state='closed';
  ALTER TABLE profiles.closures ENABLE TRIGGER profiles_closures_guard_row;`); err != nil {
@@ -139,7 +139,7 @@ func TestClosureCompletionSurvivesCleanupAndRestart(t *testing.T) {
 		t.Fatal("pending completions affected cleanup", result, err)
 	}
 
-	restarted := &postgres.Repository{DB: runtime}
+	restarted := &postgres.Repository{Pool: runtime}
 	if err := postgres.Migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}

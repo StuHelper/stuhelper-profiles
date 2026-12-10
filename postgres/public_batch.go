@@ -2,31 +2,35 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
+
 	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
-func scanPublicRows(rows interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-}) ([]p.PublicRecord, error) {
-	var out []p.PublicRecord
-	for rows.Next() {
-		var rec p.PublicRecord
-		var raw, consent []byte
-		v := &rec.Profile
-		if e := rows.Scan(&rec.Owner.Issuer, &rec.Owner.Subject, &v.ID, &v.Nickname, &v.Revision, &v.Bio, &raw, &consent, &v.AvatarVersionID); e != nil {
-			return nil, p.ErrUnavailable
-		}
-		if json.Unmarshal(raw, &v.Visibility) != nil || json.Unmarshal(consent, &v.GroupCardConsent) != nil {
-			return nil, p.ErrUnavailable
-		}
-		v.NicknameRequired = v.Nickname == ""
-		out = append(out, rec)
+func (r *Repository) PublicRevision(ctx context.Context, publicID string) (int64, error) {
+	rev, err := db.New(r.Pool).GetPublicProfileRevision(ctx, publicID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, p.ErrNotFound
 	}
-	if rows.Err() != nil {
+	if err != nil {
+		return 0, p.ErrUnavailable
+	}
+	return rev, nil
+}
+
+func (r *Repository) PublicRevisionsByIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := db.New(r.Pool).ListPublicProfileRevisions(ctx, ids)
+	if err != nil {
 		return nil, p.ErrUnavailable
+	}
+	for _, row := range rows {
+		out[row.PublicID] = row.Revision
 	}
 	return out, nil
 }
@@ -41,24 +45,47 @@ func (r *Repository) PublicByPrincipals(ctx context.Context, owners []p.Principa
 		issuers[i] = o.Issuer
 		subjects[i] = o.Subject
 	}
-	rows, e := r.DB.QueryContext(ctx, `SELECT p.issuer,p.subject,`+columns+` FROM unnest($1::text[],$2::text[]) AS u(issuer,subject) JOIN profiles.profiles p USING(issuer,subject) WHERE p.nickname<>'' AND p.account_state='active'`, issuers, subjects)
-	if e != nil {
+	rows, err := db.New(r.Pool).PublicByPrincipals(ctx, db.PublicByPrincipalsParams{
+		Issuers:  issuers,
+		Subjects: subjects,
+	})
+	if err != nil {
 		return nil, p.ErrUnavailable
 	}
-	defer rows.Close()
-	return scanPublicRows(rows)
+	out := make([]p.PublicRecord, 0, len(rows))
+	for _, row := range rows {
+		v, err := decodeProfileFields(row.PublicID, row.Nickname, row.Revision, row.Bio, row.Visibility, row.GroupCardConsent, row.AvatarVersionID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p.PublicRecord{
+			Owner:   p.Principal{Issuer: row.Issuer, Subject: row.Subject},
+			Profile: v,
+		})
+	}
+	return out, nil
 }
 
 func (r *Repository) PublicByIDs(ctx context.Context, ids []string) ([]p.PublicRecord, error) {
 	if len(ids) == 0 {
 		return []p.PublicRecord{}, nil
 	}
-	rows, e := r.DB.QueryContext(ctx, `SELECT issuer,subject,`+columns+` FROM profiles.profiles WHERE public_id=ANY($1::text[]) AND nickname<>'' AND account_state='active'`, ids)
-	if e != nil {
+	rows, err := db.New(r.Pool).PublicByIDs(ctx, ids)
+	if err != nil {
 		return nil, p.ErrUnavailable
 	}
-	defer rows.Close()
-	return scanPublicRows(rows)
+	out := make([]p.PublicRecord, 0, len(rows))
+	for _, row := range rows {
+		v, err := decodeProfileFields(row.PublicID, row.Nickname, row.Revision, row.Bio, row.Visibility, row.GroupCardConsent, row.AvatarVersionID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p.PublicRecord{
+			Owner:   p.Principal{Issuer: row.Issuer, Subject: row.Subject},
+			Profile: v,
+		})
+	}
+	return out, nil
 }
 
 func (r *Repository) ReviewAuthors(ctx context.Context, owners []p.Principal) (map[p.Principal]p.ReviewAuthor, error) {
@@ -70,26 +97,20 @@ func (r *Repository) ReviewAuthors(ctx context.Context, owners []p.Principal) (m
 	for i, o := range owners {
 		issuers[i], subjects[i] = o.Issuer, o.Subject
 	}
-	rows, err := r.DB.QueryContext(ctx, `SELECT p.issuer,p.subject,p.account_state<>'active',
- CASE WHEN p.account_state='active' THEN p.nickname ELSE '' END,
- CASE WHEN p.account_state='active' THEN p.revision ELSE 0 END,
- CASE WHEN p.account_state='active' THEN COALESCE((p.visibility->>'department')::boolean,false) ELSE false END
- FROM unnest($1::text[],$2::text[]) AS u(issuer,subject)
- JOIN profiles.profiles p USING(issuer,subject)`, issuers, subjects)
+	rows, err := db.New(r.Pool).ReviewAuthors(ctx, db.ReviewAuthorsParams{
+		Issuers:  issuers,
+		Subjects: subjects,
+	})
 	if err != nil {
 		return nil, p.ErrUnavailable
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var owner p.Principal
-		var author p.ReviewAuthor
-		if err = rows.Scan(&owner.Issuer, &owner.Subject, &author.Closed, &author.Nickname, &author.Revision, &author.Department); err != nil {
-			return nil, p.ErrUnavailable
+	for _, row := range rows {
+		out[p.Principal{Issuer: row.Issuer, Subject: row.Subject}] = p.ReviewAuthor{
+			Nickname:   row.Nickname,
+			Revision:   row.Revision,
+			Department: row.Department,
+			Closed:     row.Closed,
 		}
-		out[owner] = author
-	}
-	if rows.Err() != nil {
-		return nil, p.ErrUnavailable
 	}
 	return out, nil
 }

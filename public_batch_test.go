@@ -2,11 +2,11 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"testing"
 	"time"
@@ -45,16 +45,16 @@ func TestPublicBatchAndIDsEliminateNPlusOneAndEnforceVisibility(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, e := sql.Open("pgx", dsn)
+	db, e := pgxpool.New(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
 	name := fmt.Sprintf("profiles_batch_%d", time.Now().UnixNano())
-	if _, e = db.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = db.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	owner, e := sql.Open("pgx", dsn+" dbname="+name)
+	owner, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -62,16 +62,20 @@ func TestPublicBatchAndIDsEliminateNPlusOneAndEnforceVisibility(t *testing.T) {
 		t.Fatal(e)
 	}
 	role := name + "_runtime"
-	if _, e = owner.Exec(runtimeRoleSQL(role)); e != nil {
+	if _, e = owner.Exec(ctx, runtimeRoleSQL(role)); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { owner.Close(); db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`); db.Exec(`DROP ROLE ` + role) })
-	runtime, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	t.Cleanup(func() {
+		owner.Close()
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
+	})
+	runtime, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { runtime.Close() })
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if e = repo.CheckRuntime(ctx); e != nil {
 		t.Fatal(e)
 	}

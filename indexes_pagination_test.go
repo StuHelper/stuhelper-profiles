@@ -2,22 +2,23 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-func explainPlan(t *testing.T, tx *sql.Tx, query string, args ...any) string {
+func explainPlan(t *testing.T, ctx context.Context, tx pgx.Tx, query string, args ...any) string {
 	t.Helper()
-	rows, err := tx.Query("EXPLAIN (COSTS OFF) "+query, args...)
+	rows, err := tx.Query(ctx, "EXPLAIN (COSTS OFF) "+query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,17 +43,17 @@ func TestIndexesChronologicalClosurePaginationAndErrorMapping(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 
 	name := fmt.Sprintf("profiles_a03_a07_%d", time.Now().UnixNano())
-	if _, err = db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err = db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,21 +61,21 @@ func TestIndexesChronologicalClosurePaginationAndErrorMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := name + "_runtime"
-	if _, err = owner.Exec(runtimeRoleSQL(role)); err != nil {
+	if _, err = owner.Exec(ctx, runtimeRoleSQL(role)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		owner.Close()
-		db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-		db.Exec(`DROP ROLE ` + role)
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
 	})
-	runtime, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	runtime, err := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { runtime.Close() })
 
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if err = repo.CheckRuntime(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -86,24 +87,24 @@ func TestIndexesChronologicalClosurePaginationAndErrorMapping(t *testing.T) {
 	svc.Information = &informationAuthority{}
 
 	// A-03: Verify EXPLAIN plans use indexes (never Seq Scan) when enable_seqscan = off.
-	tx, err := owner.BeginTx(ctx, nil)
+	tx, err := owner.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.Exec(`SET LOCAL enable_seqscan = off`); err != nil {
+	if _, err = tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
 		t.Fatal(err)
 	}
 	for label, plan := range map[string]string{
-		"events_changed_at": explainPlan(t, tx, `SELECT max(created_at) FROM profiles.events WHERE issuer=$1 AND subject=$2`, "iss", "sub"),
-		"own_closure":       explainPlan(t, tx, `SELECT issuer,subject,result FROM profiles.closures WHERE issuer=$1 AND subject=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, "iss", "sub"),
-		"closures_list":     explainPlan(t, tx, `SELECT issuer,subject,result FROM profiles.closures WHERE (created_at,id)>($1,$2) ORDER BY created_at ASC,id ASC LIMIT 10`, time.Now().UTC(), "00000000-0000-4000-8000-000000000000"),
-		"closure_events":    explainPlan(t, tx, `SELECT id FROM profiles.closure_events WHERE closure_id=$1 ORDER BY id`, "cid"),
+		"events_changed_at": explainPlan(t, ctx, tx, `SELECT max(created_at) FROM profiles.events WHERE issuer=$1 AND subject=$2`, "iss", "sub"),
+		"own_closure":       explainPlan(t, ctx, tx, `SELECT issuer,subject,result FROM profiles.closures WHERE issuer=$1 AND subject=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, "iss", "sub"),
+		"closures_list":     explainPlan(t, ctx, tx, `SELECT issuer,subject,result FROM profiles.closures WHERE (created_at,id)>($1,$2) ORDER BY created_at ASC,id ASC LIMIT 10`, time.Now().UTC(), "00000000-0000-4000-8000-000000000000"),
+		"closure_events":    explainPlan(t, ctx, tx, `SELECT id FROM profiles.closure_events WHERE closure_id=$1 ORDER BY id`, "cid"),
 	} {
 		if strings.Contains(plan, "Seq Scan") {
 			t.Fatalf("%s fell back to Seq Scan:\n%s", label, plan)
 		}
 	}
-	_ = tx.Rollback()
+	_ = tx.Rollback(ctx)
 
 	// A-07.1: Chronological pagination must not miss new arrivals whose random UUIDv4 sorts before an older cursor.
 	issuer := "https://issuer.invalid"
@@ -128,7 +129,7 @@ func TestIndexesChronologicalClosurePaginationAndErrorMapping(t *testing.T) {
 			PointsPolicy:   p.PointsPolicy,
 		}
 		raw, _ := json.Marshal(c)
-		if _, e = owner.Exec(`INSERT INTO profiles.closures(id,issuer,subject,state,result,created_at) VALUES($1,$2,$3,'cooling',$4,$5)`, id, issuer, subject, raw, at); e != nil {
+		if _, e = owner.Exec(ctx, `INSERT INTO profiles.closures(id,issuer,subject,state,result,created_at) VALUES($1,$2,$3,'cooling',$4,$5)`, id, issuer, subject, raw, at); e != nil {
 			t.Fatal(e)
 		}
 	}

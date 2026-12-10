@@ -117,3 +117,11 @@ scenario_tests:
     - indexes_pagination_test.go#TestIndexesChronologicalClosurePaginationAndErrorMapping
     - validation_boundary_test.go#TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety
     - service_unit_test.go#TestServiceUnitInputBoundariesPortsAndConcurrencyWithoutDatabase
+  MIGRATE-GOOSE-01:
+    - postgres/standards_test.go#TestMigrateGooseUpgradeFromLegacyV0140Schema
+  OUTBOX-LEASE-01:
+    - postgres/standards_test.go#TestProfilesOutboxSkipLockedLeaseExpiryAndDeadLetter
+  SQL-SAFETY-01:
+    - postgres/standards_test.go#TestSQLSafetySquirrelInjectionResistance
+  CACHE-L3-ETAG-01:
+    - public_cache_test.go#TestPublicCacheL3SingleflightAndConditionalETag
