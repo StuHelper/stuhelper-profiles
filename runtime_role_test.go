@@ -40,5 +40,6 @@ REVOKE DELETE,TRUNCATE ON profiles.outbox_events,profiles.inbox_revisions FROM P
 REVOKE UPDATE,DELETE,TRUNCATE ON profiles.inbox_receipts FROM PUBLIC,` + role + `;
 GRANT EXECUTE ON FUNCTION profiles.expire_profile_request(text,text,text,timestamptz),
 profiles.expire_closure_request(text,text,text,timestamptz),profiles.erase_closed_account_requests(text,text),
-profiles.cleanup_expired(timestamptz,integer),profiles.ack_closure_completion(text) TO ` + role + `;`
+profiles.cleanup_expired(timestamptz,integer),profiles.ack_closure_completion(text),
+profiles.prune_delivered_outbox(timestamptz,integer) TO ` + role + `;`
 }

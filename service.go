@@ -13,6 +13,7 @@ import (
 
 	"github.com/StuHelper/stuhelper-platform/cache"
 	"github.com/StuHelper/stuhelper-platform/policy"
+	"github.com/StuHelper/stuhelper-platform/transport"
 )
 
 var (
@@ -157,6 +158,7 @@ type Service struct {
 	dueClosureAfter       ClosureWorkCursor
 	cacheOnce             sync.Once
 	publicRecordCache     *cache.ReadThroughCache[string, PublicRecord]
+	publicPayloadCache    *cache.ReadThroughCache[string, transport.EncodedPayload]
 	lookupCache           *cache.ReadThroughCache[string, cachedLookupEntry]
 }
 

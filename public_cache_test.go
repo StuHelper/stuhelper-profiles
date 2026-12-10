@@ -241,4 +241,27 @@ func TestPublicCacheL3SingleflightAndConditionalETag(t *testing.T) {
 	if err != nil || pub3.Nickname != "ThirdNick" || repo.publicCalls.Load() != 2 {
 		t.Fatalf("expected invalidated Public() reload: %+v calls=%d err=%v", pub3, repo.publicCalls.Load(), err)
 	}
+
+	// 6. ServePublicProfile emits ETag and returns 304 without extra DB load when unchanged.
+	pubRec1 := httptest.NewRecorder()
+	pubReq1 := httptest.NewRequest(http.MethodGet, "/api/v1/profiles/"+created.ID, nil)
+	if err := svc.ServePublicProfile(pubRec1, pubReq1, "profiles:public:"+created.ID, created.ID); err != nil {
+		t.Fatalf("ServePublicProfile 1: %v", err)
+	}
+	pubETag1 := pubRec1.Header().Get("ETag")
+	if pubRec1.Code != http.StatusOK || pubETag1 == "" {
+		t.Fatalf("ServePublicProfile 1 status=%d etag=%q", pubRec1.Code, pubETag1)
+	}
+	pubRec2 := httptest.NewRecorder()
+	pubReq2 := httptest.NewRequest(http.MethodGet, "/api/v1/profiles/"+created.ID, nil)
+	pubReq2.Header.Set("If-None-Match", pubETag1)
+	if err := svc.ServePublicProfile(pubRec2, pubReq2, "profiles:public:"+created.ID, created.ID); err != nil {
+		t.Fatalf("ServePublicProfile 2: %v", err)
+	}
+	if pubRec2.Code != http.StatusNotModified {
+		t.Fatalf("ServePublicProfile 2 expected 304, got %d", pubRec2.Code)
+	}
+	if repo.publicCalls.Load() != 2 {
+		t.Fatalf("ServePublicProfile 304 should not hit DB again: publicCalls=%d", repo.publicCalls.Load())
+	}
 }

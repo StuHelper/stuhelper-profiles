@@ -67,7 +67,8 @@ REVOKE DELETE,TRUNCATE ON profiles.outbox_events,profiles.inbox_revisions FROM P
 REVOKE UPDATE,DELETE,TRUNCATE ON profiles.inbox_receipts FROM PUBLIC,` + role + `;
 GRANT EXECUTE ON FUNCTION profiles.expire_profile_request(text,text,text,timestamptz),
 profiles.expire_closure_request(text,text,text,timestamptz),profiles.erase_closed_account_requests(text,text),
-profiles.cleanup_expired(timestamptz,integer),profiles.ack_closure_completion(text) TO ` + role + `;`
+profiles.cleanup_expired(timestamptz,integer),profiles.ack_closure_completion(text),
+profiles.prune_delivered_outbox(timestamptz,integer) TO ` + role + `;`
 	if _, err := ownerPool.Exec(ctx, sql); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +105,8 @@ func TestMigrateGooseUpgradeFromLegacyV0140Schema(t *testing.T) {
 	if err := ownerPool.QueryRow(ctx, `SELECT count(*) FROM profiles.schema_migration_checksums`).Scan(&checksumCount); err != nil {
 		t.Fatal(err)
 	}
-	if appliedVersions != 2 || checksumCount != 2 {
-		t.Fatalf("expected 2 applied versions and 2 checksums, got versions=%d checksums=%d", appliedVersions, checksumCount)
+	if appliedVersions != 3 || checksumCount != 3 {
+		t.Fatalf("expected 3 applied versions and 3 checksums, got versions=%d checksums=%d", appliedVersions, checksumCount)
 	}
 
 	grantProfilesRuntimeRole(t, ctx, ownerPool, role)
@@ -156,6 +157,18 @@ func TestMigrateGooseUpgradeFromLegacyV0140Schema(t *testing.T) {
 	}
 	if delivered[0].Topic != "profiles.profile.created" || delivered[0].AggregateID != created.ID || delivered[0].Revision != 1 {
 		t.Fatalf("unexpected outbox event: %+v", delivered[0])
+	}
+
+	// Verify CleanupExpired prunes delivered outbox rows older than 90 days under runtime role.
+	if _, err := ownerPool.Exec(ctx, `UPDATE profiles.outbox_events SET sent_at = now() - interval '91 days' WHERE id = $1`, delivered[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CleanupExpired(ctx, time.Now().UTC(), 100); err != nil {
+		t.Fatalf("CleanupExpired under runtime role: %v", err)
+	}
+	var remaining int
+	if err := ownerPool.QueryRow(ctx, `SELECT count(*) FROM profiles.outbox_events WHERE id = $1`, delivered[0].ID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("expected delivered outbox event pruned by CleanupExpired, got remaining=%d err=%v", remaining, err)
 	}
 }
 
