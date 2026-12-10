@@ -2,12 +2,13 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"sync"
 	"testing"
@@ -56,22 +57,26 @@ func (m *fakeAvatarMedia) ReleaseAvatar(_ context.Context, _ p.Principal, profil
 }
 
 func avatarRepository(t *testing.T) *postgres.Repository {
+	return avatarRepositoryWithMaxConns(t, 0)
+}
+
+func avatarRepositoryWithMaxConns(t *testing.T, maxConns int32) *postgres.Repository {
 	t.Helper()
 	dsn := os.Getenv("STUHELPER_PROFILES_TEST_DSN")
 	if dsn == "" {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, e := sql.Open("pgx", dsn)
+	db, e := pgxpool.New(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
 	name := fmt.Sprintf("profiles_avatar_%d", time.Now().UnixNano())
-	if _, e = db.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = db.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	owner, e := sql.Open("pgx", dsn+" dbname="+name)
+	owner, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -79,16 +84,17 @@ func avatarRepository(t *testing.T) *postgres.Repository {
 		t.Fatal(e)
 	}
 	role := name + "_runtime"
-	if _, e = owner.Exec(runtimeRoleSQL(role)); e != nil {
+	if _, e = owner.Exec(ctx, runtimeRoleSQL(role)); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { owner.Close(); db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`); db.Exec(`DROP ROLE ` + role) })
-	runtime, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
-	if e != nil {
-		t.Fatal(e)
-	}
+	t.Cleanup(func() {
+		owner.Close()
+		_, _ = db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		_, _ = db.Exec(ctx, `DROP ROLE `+role)
+	})
+	runtime := openTestPool(t, dsn+" dbname="+name+" user="+role, maxConns)
 	t.Cleanup(func() { runtime.Close() })
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if e = repo.CheckRuntime(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -212,8 +218,8 @@ func TestAvatarMediaLifecyclePublicInformationAndClosureRelease(t *testing.T) {
 	if media.active[profile.ID+":"+v1] {
 		t.Fatal("closed account left active avatar reference")
 	}
-	var storedAvatar sql.NullString
-	if e = repo.DB.QueryRow(`SELECT avatar_version_id FROM profiles.profiles WHERE subject='alice'`).Scan(&storedAvatar); e != nil || storedAvatar.Valid {
+	var storedAvatar pgtype.Text
+	if e = repo.Pool.QueryRow(ctx, `SELECT avatar_version_id FROM profiles.profiles WHERE subject='alice'`).Scan(&storedAvatar); e != nil || storedAvatar.Valid {
 		t.Fatal("expected NULL avatar_version_id after closure", storedAvatar, e)
 	}
 }
@@ -232,8 +238,7 @@ func (r lostAvatarUpdate) UpdateAt(ctx context.Context, who p.Principal, key str
 }
 
 func TestAvatarUnknownCommitPreservesActiveReference(t *testing.T) {
-	repo := avatarRepository(t)
-	repo.DB.SetMaxOpenConns(1)
+	repo := avatarRepositoryWithMaxConns(t, 1)
 	s, _ := p.New(lostAvatarUpdate{repo})
 	ctx := context.Background()
 	who := p.Principal{Issuer: "issuer", Subject: "alice"}
@@ -283,7 +288,7 @@ func TestAvatarConcurrentReactivationAndIdenticalRequests(t *testing.T) {
 	who := p.Principal{Issuer: "issuer", Subject: "alice"}
 	media := &blockedAvatarRelease{fakeAvatarMedia: newRaceAvatarMedia(who), entered: make(chan struct{}), resume: make(chan struct{})}
 	first, _ := p.New(repo)
-	second, _ := p.New(&postgres.Repository{DB: repo.DB})
+	second, _ := p.New(&postgres.Repository{Pool: repo.Pool})
 	first.AvatarMedia, second.AvatarMedia = media, media
 	profile, err := first.Ensure(ctx, who, "Alice")
 	if err != nil {

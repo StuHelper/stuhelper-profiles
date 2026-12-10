@@ -2,30 +2,29 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"time"
 
 	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Avatar operations run on the session that owns the PostgreSQL advisory lock.
 // Reusing that connection also permits a runtime pool limited to one connection.
-type avatarConnectionKey struct{ db *sql.DB }
+type avatarConnectionKey struct{ pool *pgxpool.Pool }
 
 type avatarExecutor interface {
-	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+	db.DBTX
+	Begin(context.Context) (pgx.Tx, error)
 }
 
 func (r *Repository) avatarDB(ctx context.Context) avatarExecutor {
-	if conn, ok := ctx.Value(avatarConnectionKey{r.DB}).(*sql.Conn); ok {
+	if conn, ok := ctx.Value(avatarConnectionKey{r.Pool}).(*pgxpool.Conn); ok {
 		return conn
 	}
-	return r.DB
+	return r.Pool
 }
 
 // WithAvatarOwner serializes activation and release across application instances.
@@ -33,27 +32,32 @@ func (r *Repository) avatarDB(ctx context.Context) avatarExecutor {
 func (r *Repository) WithAvatarOwner(ctx context.Context, who p.Principal, work func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := r.DB.Conn(ctx)
+	conn, err := r.Pool.Acquire(ctx)
 	if err != nil {
 		return p.ErrUnavailable
 	}
-	defer conn.Close()
+	defer conn.Release()
+
 	key, err := json.Marshal([]string{who.Issuer, who.Subject})
 	if err != nil {
 		return p.ErrInput
 	}
-	discard := func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }
-	if _, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1,485973))`, string(key)); err != nil {
+	discard := func() {
+		closeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer stop()
+		_ = conn.Conn().Close(closeCtx)
+	}
+	if err = db.New(conn).AcquireAvatarAdvisoryLock(ctx, string(key)); err != nil {
 		discard()
 		return p.ErrUnavailable
 	}
 	defer func() {
 		release, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer stop()
-		var unlocked bool
-		if err := conn.QueryRowContext(release, `SELECT pg_advisory_unlock(hashtextextended($1,485973))`, string(key)).Scan(&unlocked); err != nil || !unlocked {
+		unlocked, unlockErr := db.New(conn).ReleaseAvatarAdvisoryLock(release, string(key))
+		if unlockErr != nil || !unlocked {
 			discard()
 		}
 	}()
-	return work(context.WithValue(ctx, avatarConnectionKey{r.DB}, conn))
+	return work(context.WithValue(ctx, avatarConnectionKey{r.Pool}, conn))
 }

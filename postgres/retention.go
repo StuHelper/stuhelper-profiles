@@ -2,14 +2,11 @@ package postgres
 
 import (
 	"context"
-	_ "embed"
 	"time"
 
 	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
 )
-
-//go:embed retention.sql
-var retentionSchema string
 
 func (r *Repository) CleanupExpired(ctx context.Context, now time.Time, batchLimit int) (p.CleanupResult, error) {
 	if now.IsZero() || batchLimit < 1 || batchLimit > 1000 {
@@ -18,11 +15,17 @@ func (r *Repository) CleanupExpired(ctx context.Context, now time.Time, batchLim
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	var out p.CleanupResult
-	err := r.DB.QueryRowContext(ctx, `SELECT requests_deleted,closure_requests_deleted,closures_deleted,closure_events_deleted FROM profiles.cleanup_expired($1,$2)`, now.UTC(), batchLimit).
-		Scan(&out.RequestsDeleted, &out.ClosureRequestsDeleted, &out.ClosuresDeleted, &out.ClosureEventsDeleted)
+	row, err := db.New(r.Pool).CleanupExpired(ctx, db.CleanupExpiredParams{
+		Column1: pgTime(now),
+		Column2: int32(batchLimit),
+	})
 	if err != nil {
 		return p.CleanupResult{}, p.ErrUnavailable
 	}
-	return out, nil
+	return p.CleanupResult{
+		RequestsDeleted:        int(row.RequestsDeleted),
+		ClosureRequestsDeleted: int(row.ClosureRequestsDeleted),
+		ClosuresDeleted:        int(row.ClosuresDeleted),
+		ClosureEventsDeleted:   int(row.ClosureEventsDeleted),
+	}, nil
 }

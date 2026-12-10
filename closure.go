@@ -429,6 +429,9 @@ func (s *Service) processClosure(ctx context.Context, p Principal, key, id strin
 		if e != nil {
 			return v, e
 		}
+		if v.State == "processing" || v.State == "closed" {
+			s.invalidatePublicCache(v.ProfileID)
+		}
 		if v.State == "closed" {
 			return v, nil
 		}

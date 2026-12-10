@@ -2,12 +2,12 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"slices"
 	"strings"
@@ -38,17 +38,17 @@ func TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 
 	name := fmt.Sprintf("profiles_a04_a10_%d", time.Now().UnixNano())
-	if _, err = db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err = db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,21 +56,21 @@ func TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := name + "_runtime"
-	if _, err = owner.Exec(runtimeRoleSQL(role)); err != nil {
+	if _, err = owner.Exec(ctx, runtimeRoleSQL(role)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		owner.Close()
-		db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-		db.Exec(`DROP ROLE ` + role)
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
 	})
-	runtime, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	runtime, err := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { runtime.Close() })
 
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if err = repo.CheckRuntime(ctx); err != nil {
 		t.Fatal(err)
 	}

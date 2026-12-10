@@ -2,197 +2,301 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
+	"embed"
 	"encoding/json"
 	"errors"
-	p "github.com/StuHelper/stuhelper-profiles"
+	"sync"
 	"time"
+
+	"github.com/StuHelper/stuhelper-platform/migrate"
+	"github.com/StuHelper/stuhelper-platform/outbox"
+	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const Schema = `CREATE SCHEMA IF NOT EXISTS profiles;
-CREATE TABLE IF NOT EXISTS profiles.profiles(
- issuer text NOT NULL,subject text NOT NULL,
- nickname text NOT NULL CHECK(char_length(nickname)<=20),
- revision bigint NOT NULL CHECK(revision>0),
- public_id text NOT NULL UNIQUE DEFAULT gen_random_uuid()::text,
- bio text NOT NULL DEFAULT '' CHECK(char_length(bio)<=120),
- visibility jsonb NOT NULL DEFAULT '{"school":true,"badge":true,"department":true,"grade":false,"reviews":true,"resources":true}',
- account_state text NOT NULL DEFAULT 'active' CHECK(account_state IN('active','processing','closed')),
- PRIMARY KEY(issuer,subject));
-CREATE TABLE IF NOT EXISTS profiles.requests(issuer text NOT NULL,subject text NOT NULL,key text NOT NULL,digest text NOT NULL,result jsonb NOT NULL,PRIMARY KEY(issuer,subject,key));
-CREATE TABLE IF NOT EXISTS profiles.events(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,issuer text NOT NULL,subject text NOT NULL,revision bigint NOT NULL,kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS profiles_events_owner_created_idx ON profiles.events(issuer,subject,created_at DESC);
-CREATE INDEX IF NOT EXISTS profiles_events_owner_id_idx ON profiles.events(issuer,subject,id DESC);`
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
 
 type Repository struct {
-	DB *sql.DB
+	Pool *pgxpool.Pool
 
 	captureClosureCompletions bool
+	outboxOnce                sync.Once
+	outboxQueue               *outbox.Queue
 }
 
-func Migrate(ctx context.Context, db *sql.DB) error {
-	tx, e := db.BeginTx(ctx, nil)
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(726391840107)`); e != nil {
-		return e
-	}
-	if _, e = tx.ExecContext(ctx, Schema+groupCardSchema+closureSchema+closureCompletionSchema+avatarSchema+avatarChoiceSchema+profileScreeningSchema+retentionSchema+coolingSchema); e != nil {
-		return e
-	}
-	return tx.Commit()
+func New(pool *pgxpool.Pool) *Repository {
+	return &Repository{Pool: pool}
 }
-func (r *Repository) Ready(ctx context.Context) error { return r.DB.PingContext(ctx) }
+
+func (r *Repository) Outbox() *outbox.Queue {
+	r.outboxOnce.Do(func() {
+		q, err := outbox.New("profiles")
+		if err == nil {
+			r.outboxQueue = q
+		}
+	})
+	return r.outboxQueue
+}
+
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrate.Up(ctx, pool, migrate.Options{
+		Schema: "profiles",
+		FS:     migrationsFS,
+		Dir:    "migrations",
+	})
+}
+
+func (r *Repository) Ready(ctx context.Context) error {
+	if r == nil || r.Pool == nil {
+		return p.ErrUnavailable
+	}
+	return r.Pool.Ping(ctx)
+}
+
 func (r *Repository) CheckRuntime(ctx context.Context) error {
-	var unsafe bool
-	e := r.DB.QueryRowContext(ctx, `SELECT rolsuper OR rolcreaterole OR rolcreatedb
- OR has_schema_privilege(current_user,'profiles','CREATE') OR EXISTS (
-  SELECT 1 FROM (VALUES
-   ('profiles.expire_profile_request(text,text,text,timestamptz)'),
-   ('profiles.expire_closure_request(text,text,text,timestamptz)'),
-   ('profiles.erase_closed_account_requests(text,text)'),
-   ('profiles.cleanup_expired(timestamptz,integer)')
-  ) AS required(signature)
-  WHERE has_function_privilege(to_regprocedure(signature),'EXECUTE') IS NOT TRUE
- )
- FROM pg_roles WHERE rolname=current_user`).Scan(&unsafe)
-	if e != nil || unsafe {
+	if r == nil || r.Pool == nil {
+		return p.ErrUnavailable
+	}
+	unsafe, err := db.New(r.Pool).CheckRuntimePrivileges(ctx)
+	if err != nil || unsafe {
 		return p.ErrUnavailable
 	}
 	return r.Ready(ctx)
 }
 
-type scanner interface{ Scan(...any) error }
-
-func scanWithState(row scanner, extra ...any) (p.Profile, string, error) {
-	var v p.Profile
-	var state string
-	var raw, consent []byte
-	targets := []any{&state, &v.ID, &v.Nickname, &v.Revision, &v.Bio, &raw, &consent, &v.AvatarVersionID}
-	e := row.Scan(append(targets, extra...)...)
-	if errors.Is(e, sql.ErrNoRows) {
-		return v, "", p.ErrNotFound
-	}
-	if e != nil {
-		return v, "", p.ErrUnavailable
-	}
-	if json.Unmarshal(raw, &v.Visibility) != nil || json.Unmarshal(consent, &v.GroupCardConsent) != nil {
-		return v, "", p.ErrUnavailable
-	}
-	v.NicknameRequired = v.Nickname == ""
-	return v, state, nil
+func pgTime(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
 }
 
-const columns = "public_id,nickname,revision,bio,visibility,group_card_consent,COALESCE(avatar_version_id,'')"
-const ownColumns = columns + ",avatar_submission_state,nickname_submission_state"
+func pgNullableTime(t time.Time) pgtype.Timestamptz {
+	if t.IsZero() {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
+}
 
-func scanOwnState(row scanner, extra ...any) (p.Profile, string, error) {
-	var avatarSubmission, nicknameSubmission string
-	result, state, err := scanWithState(row, append([]any{&avatarSubmission, &nicknameSubmission}, extra...)...)
-	result.AvatarSubmissionState = avatarSubmission
-	result.NicknameSubmissionState = nicknameSubmission
-	return result, state, err
+func pgText(s string) pgtype.Text {
+	if s == "" {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: s, Valid: true}
+}
+
+func decodeProfileFields(id, nickname string, revision int64, bio string, rawVis, rawConsent []byte, avatarVersionID string) (p.Profile, error) {
+	v := p.Profile{
+		ID:              id,
+		Nickname:        nickname,
+		Revision:        revision,
+		Bio:             bio,
+		AvatarVersionID: avatarVersionID,
+	}
+	if json.Unmarshal(rawVis, &v.Visibility) != nil || json.Unmarshal(rawConsent, &v.GroupCardConsent) != nil {
+		return p.Profile{}, p.ErrUnavailable
+	}
+	v.NicknameRequired = v.Nickname == ""
+	return v, nil
+}
+
+func decodeOwnRow(row db.GetOwnProfileRow) (p.Profile, string, error) {
+	v, err := decodeProfileFields(row.PublicID, row.Nickname, row.Revision, row.Bio, row.Visibility, row.GroupCardConsent, row.AvatarVersionID)
+	if err != nil {
+		return p.Profile{}, "", err
+	}
+	v.AvatarSubmissionState = row.AvatarSubmissionState
+	v.NicknameSubmissionState = row.NicknameSubmissionState
+	return v, row.AccountState, nil
+}
+
+func decodeOwnForUpdateRow(row db.GetOwnProfileForUpdateRow) (p.Profile, string, string, error) {
+	v, err := decodeProfileFields(row.PublicID, row.Nickname, row.Revision, row.Bio, row.Visibility, row.GroupCardConsent, row.AvatarVersionID)
+	if err != nil {
+		return p.Profile{}, "", "", err
+	}
+	v.AvatarSubmissionState = row.AvatarSubmissionState
+	v.NicknameSubmissionState = row.NicknameSubmissionState
+	return v, row.AccountState, row.AvatarPendingVersionID, nil
+}
+
+func (r *Repository) enqueueProfileEvent(ctx context.Context, tx pgx.Tx, topic, publicID string, revision int64, payload any) error {
+	if r.Outbox() == nil {
+		return nil
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = r.Outbox().Enqueue(ctx, tx, outbox.Event{
+		Topic:       topic,
+		AggregateID: publicID,
+		Revision:    revision,
+		Payload:     body,
+	})
+	return err
 }
 
 func (r *Repository) Get(ctx context.Context, who p.Principal) (p.Profile, error) {
-	v, state, e := scanOwnState(r.avatarDB(ctx).QueryRowContext(ctx, `SELECT account_state,`+ownColumns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject))
-	if e != nil {
-		return v, e
+	row, err := db.New(r.avatarDB(ctx)).GetOwnProfile(ctx, db.GetOwnProfileParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.Profile{}, p.ErrNotFound
+	}
+	if err != nil {
+		return p.Profile{}, p.ErrUnavailable
+	}
+	v, state, err := decodeOwnRow(row)
+	if err != nil {
+		return v, err
 	}
 	if state != "active" {
 		return p.Profile{}, p.ErrClosed
 	}
 	return v, nil
 }
+
 func (r *Repository) Public(ctx context.Context, id string) (p.PublicRecord, error) {
-	var out p.PublicRecord
-	var raw, consent []byte
-	v := &out.Profile
-	e := r.DB.QueryRowContext(ctx, `SELECT issuer,subject,`+columns+` FROM profiles.profiles WHERE public_id=$1 AND nickname<>'' AND account_state='active'`, id).Scan(&out.Owner.Issuer, &out.Owner.Subject, &v.ID, &v.Nickname, &v.Revision, &v.Bio, &raw, &consent, &v.AvatarVersionID)
-	if errors.Is(e, sql.ErrNoRows) {
-		return out, p.ErrNotFound
+	row, err := db.New(r.Pool).GetPublicProfile(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.PublicRecord{}, p.ErrNotFound
 	}
-	if e != nil || json.Unmarshal(raw, &v.Visibility) != nil || json.Unmarshal(consent, &v.GroupCardConsent) != nil {
-		return out, p.ErrUnavailable
+	if err != nil {
+		return p.PublicRecord{}, p.ErrUnavailable
 	}
-	return out, nil
+	v, err := decodeProfileFields(row.PublicID, row.Nickname, row.Revision, row.Bio, row.Visibility, row.GroupCardConsent, row.AvatarVersionID)
+	if err != nil {
+		return p.PublicRecord{}, err
+	}
+	return p.PublicRecord{
+		Owner:   p.Principal{Issuer: row.Issuer, Subject: row.Subject},
+		Profile: v,
+	}, nil
 }
+
 func (r *Repository) Ensure(ctx context.Context, who p.Principal, name string) (p.Profile, error) {
 	return r.EnsureWithNickname(ctx, who, name, p.NicknameChoice{})
 }
 
 func (r *Repository) EnsureWithNickname(ctx context.Context, who p.Principal, name string, choice p.NicknameChoice) (p.Profile, error) {
-	tx, e := r.DB.BeginTx(ctx, nil)
-	if e != nil {
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
-	defer tx.Rollback()
-	result, e := tx.ExecContext(ctx, `INSERT INTO profiles.profiles(
-		issuer,subject,nickname,revision,nickname_submission_state,nickname_pending_id,nickname_pending_value,nickname_submitted_at)
-		VALUES($1,$2,$3,1,$4,NULLIF($5,''),NULLIF($6,''),$7) ON CONFLICT(issuer,subject) DO NOTHING`,
-		who.Issuer, who.Subject, name, choice.State, choice.ID, choice.Value, nicknameSubmissionTime(choice))
-	if e != nil {
-		return p.Profile{}, p.ErrUnavailable
-	}
-	n, e := result.RowsAffected()
-	if e != nil {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
+	n, err := q.EnsureProfileInsert(ctx, db.EnsureProfileInsertParams{
+		Issuer:                  who.Issuer,
+		Subject:                 who.Subject,
+		Nickname:                name,
+		NicknameSubmissionState: choice.State,
+		Column5:                 choice.ID,
+		Column6:                 choice.Value,
+		NicknameSubmittedAt:     pgNullableTime(choice.SubmittedAt),
+	})
+	if err != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
 	if n > 0 {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.events(issuer,subject,revision,kind) VALUES($1,$2,1,'created')`, who.Issuer, who.Subject); e != nil {
+		if err = q.InsertProfileEvent(ctx, db.InsertProfileEventParams{
+			Issuer:   who.Issuer,
+			Subject:  who.Subject,
+			Revision: 1,
+			Kind:     "created",
+		}); err != nil {
 			return p.Profile{}, p.ErrUnavailable
 		}
 	}
-	out, state, e := scanOwnState(tx.QueryRowContext(ctx, `SELECT account_state,`+ownColumns+` FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject))
-	if e != nil {
-		return out, e
+	row, err := q.GetOwnProfileForUpdate(ctx, db.GetOwnProfileForUpdateParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.Profile{}, p.ErrNotFound
+	}
+	if err != nil {
+		return p.Profile{}, p.ErrUnavailable
+	}
+	out, state, _, err := decodeOwnForUpdateRow(row)
+	if err != nil {
+		return out, err
 	}
 	if state != "active" {
 		return p.Profile{}, p.ErrClosed
 	}
-	if e = tx.Commit(); e != nil {
+	if n > 0 {
+		if err = r.enqueueProfileEvent(ctx, tx, "profiles.profile.created", out.ID, out.Revision, map[string]any{
+			"public_id": out.ID,
+			"revision":  out.Revision,
+		}); err != nil {
+			return p.Profile{}, p.ErrUnavailable
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
 	return out, nil
 }
+
 func (r *Repository) Update(ctx context.Context, who p.Principal, key string, in p.Update) (p.Profile, error) {
 	return r.UpdateAt(ctx, who, key, in, time.Now().UTC())
 }
+
 func (r *Repository) UpdateAt(ctx context.Context, who p.Principal, key string, in p.Update, now time.Time) (p.Profile, error) {
 	now = now.UTC()
-	tx, e := r.avatarDB(ctx).BeginTx(ctx, nil)
-	if e != nil {
+	tx, err := r.avatarDB(ctx).Begin(ctx)
+	if err != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
-	defer tx.Rollback()
-	var pending string
-	current, state, e := scanOwnState(tx.QueryRowContext(ctx, `SELECT account_state,`+ownColumns+`,COALESCE(avatar_pending_version_id,'') FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject), &pending)
-	if e != nil {
-		return current, e
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
+	row, err := q.GetOwnProfileForUpdate(ctx, db.GetOwnProfileForUpdateParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.Profile{}, p.ErrNotFound
+	}
+	if err != nil {
+		return p.Profile{}, p.ErrUnavailable
+	}
+	current, state, pending, err := decodeOwnForUpdateRow(row)
+	if err != nil {
+		return current, err
 	}
 	if state != "active" {
 		return current, p.ErrClosed
 	}
-	if _, e = tx.ExecContext(ctx, `SELECT profiles.expire_profile_request($1,$2,$3,$4)`, who.Issuer, who.Subject, key, now); e != nil {
+	if err = q.ExpireProfileRequest(ctx, db.ExpireProfileRequestParams{
+		OwnerIssuer:  who.Issuer,
+		OwnerSubject: who.Subject,
+		RequestKey:   key,
+		RequestedAt:  pgTime(now),
+	}); err != nil {
 		return current, p.ErrUnavailable
 	}
 	digest := in.RequestDigest()
-	var previous string
-	var saved []byte
-	e = tx.QueryRowContext(ctx, `SELECT digest,result FROM profiles.requests WHERE issuer=$1 AND subject=$2 AND key=$3`, who.Issuer, who.Subject, key).Scan(&previous, &saved)
-	if e == nil {
-		if previous != digest {
+	reqRow, err := q.GetProfileRequest(ctx, db.GetProfileRequestParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+		Key:     key,
+	})
+	if err == nil {
+		if reqRow.Digest != digest {
 			return current, p.ErrConflict
 		}
 		var out p.Profile
-		if json.Unmarshal(saved, &out) != nil {
+		if json.Unmarshal(reqRow.Result, &out) != nil {
 			return out, p.ErrUnavailable
 		}
 		return out, nil
 	}
-	if !errors.Is(e, sql.ErrNoRows) {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return current, p.ErrUnavailable
 	}
 	if match := in.PendingAvatarMatch(); match != "" {
@@ -231,36 +335,72 @@ func (r *Repository) UpdateAt(ctx context.Context, who p.Principal, key string, 
 	}
 	consent, _ := json.Marshal(out.GroupCardConsent)
 	visibility, _ := json.Marshal(out.Visibility)
-	saved, _ = json.Marshal(out)
-	if _, e = tx.ExecContext(ctx, `UPDATE profiles.profiles SET nickname=$3,revision=$4,bio=$5,visibility=$6,group_card_consent=$7,
-		avatar_version_id=NULLIF($8,''),avatar_pending_version_id=NULLIF($9,''),avatar_submission_state=$10,nickname_submission_state=$11,
-		nickname_pending_id=CASE WHEN $12 THEN NULLIF($13,'') ELSE nickname_pending_id END,
-		nickname_pending_value=CASE WHEN $12 THEN NULLIF($14,'') ELSE nickname_pending_value END,
-		nickname_submitted_at=CASE WHEN $12 THEN $15 ELSE nickname_submitted_at END WHERE issuer=$1 AND subject=$2`,
-		who.Issuer, who.Subject, out.Nickname, out.Revision, out.Bio, visibility, consent, out.AvatarVersionID, pending, out.AvatarSubmissionState,
-		out.NicknameSubmissionState, changesNicknameChoice, nicknameChoice.ID, nicknameChoice.Value, nicknameSubmissionTime(nicknameChoice)); e != nil {
+	saved, _ := json.Marshal(out)
+
+	if err = q.UpdateProfileRow(ctx, db.UpdateProfileRowParams{
+		Issuer:                  who.Issuer,
+		Subject:                 who.Subject,
+		Nickname:                out.Nickname,
+		Revision:                out.Revision,
+		Bio:                     out.Bio,
+		Visibility:              visibility,
+		GroupCardConsent:        consent,
+		Column8:                 out.AvatarVersionID,
+		Column9:                 pending,
+		AvatarSubmissionState:   out.AvatarSubmissionState,
+		NicknameSubmissionState: out.NicknameSubmissionState,
+		Column12:                changesNicknameChoice,
+		Column13:                nicknameChoice.ID,
+		Column14:                nicknameChoice.Value,
+		NicknameSubmittedAt:     pgNullableTime(nicknameChoice.SubmittedAt),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
 	if out.AvatarVersionID != "" {
-		if _, e = tx.ExecContext(ctx, `DELETE FROM profiles.avatar_releases WHERE issuer=$1 AND subject=$2 AND version_id=$3`, who.Issuer, who.Subject, out.AvatarVersionID); e != nil {
+		if err = q.DeleteAvatarRelease(ctx, db.DeleteAvatarReleaseParams{
+			Issuer:    who.Issuer,
+			Subject:   who.Subject,
+			VersionID: out.AvatarVersionID,
+		}); err != nil {
 			return out, p.ErrUnavailable
 		}
 	}
 	if current.AvatarVersionID != "" && current.AvatarVersionID != out.AvatarVersionID {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.avatar_releases(issuer,subject,profile_id,version_id) VALUES($1,$2,$3,$4) ON CONFLICT(issuer,subject,version_id) DO NOTHING`, who.Issuer, who.Subject, out.ID, current.AvatarVersionID); e != nil {
+		if _, err = q.InsertAvatarRelease(ctx, db.InsertAvatarReleaseParams{
+			Issuer:    who.Issuer,
+			Subject:   who.Subject,
+			ProfileID: out.ID,
+			VersionID: current.AvatarVersionID,
+		}); err != nil {
 			return out, p.ErrUnavailable
 		}
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.requests(issuer,subject,key,digest,result,created_at) VALUES($1,$2,$3,$4,$5,$6)`, who.Issuer, who.Subject, key, digest, saved, now); e != nil {
+	if err = q.InsertProfileRequest(ctx, db.InsertProfileRequestParams{
+		Issuer:    who.Issuer,
+		Subject:   who.Subject,
+		Key:       key,
+		Digest:    digest,
+		Result:    saved,
+		CreatedAt: pgTime(now),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.events(issuer,subject,revision,kind) VALUES($1,$2,$3,'updated')`, who.Issuer, who.Subject, out.Revision); e != nil {
+	if err = q.InsertProfileEvent(ctx, db.InsertProfileEventParams{
+		Issuer:   who.Issuer,
+		Subject:  who.Subject,
+		Revision: out.Revision,
+		Kind:     "updated",
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
-	if e = tx.Commit(); e != nil {
+	if err = r.enqueueProfileEvent(ctx, tx, "profiles.profile.updated", out.ID, out.Revision, map[string]any{
+		"public_id": out.ID,
+		"revision":  out.Revision,
+	}); err != nil {
+		return out, p.ErrUnavailable
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return p.Profile{}, p.ErrUnavailable
 	}
 	return out, nil
 }
-
-const groupCardSchema = `ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS group_card_consent jsonb NOT NULL DEFAULT '{"school":false,"grade":false,"department":false,"name":false,"student_id":false,"gender":false,"nickname":false}';`

@@ -218,56 +218,23 @@ type PublicProfileLookup struct {
 	MissingIDs []string               `json:"missing_ids"`
 }
 
-// LookupPublicProfiles resolves 1..100 public profile UUIDs in one batch query,
-// projecting only summary fields (ID, nickname, avatar short identifier) and
-// preserving deterministic ordering so responses yield stable ETags.
+// LookupPublicProfiles resolves 1..100 public profile UUIDs through the shared
+// live visibility/revision check and L3 ReadThroughCache, projecting only summary
+// fields (ID, nickname, avatar short identifier) in deterministic order.
 func (s *Service) LookupPublicProfiles(ctx context.Context, ids []string) (PublicProfileLookup, error) {
-	if len(ids) < 1 || len(ids) > maxPublicBatchSize {
-		return PublicProfileLookup{}, ErrInput
-	}
-	seen := make(map[string]struct{}, len(ids))
-	unique := make([]string, 0, len(ids))
-	for _, raw := range ids {
-		id := strings.TrimSpace(raw)
-		if !validUUID(id) {
-			return PublicProfileLookup{}, ErrInput
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		unique = append(unique, id)
-	}
-	r, ok := s.repo.(PublicBatchRepository)
-	if !ok {
-		return PublicProfileLookup{}, ErrUnavailable
-	}
-	dbCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	records, err := r.PublicByIDs(dbCtx, unique)
-	cancel()
+	unique, err := normalizeLookupIDs(ids)
 	if err != nil {
 		return PublicProfileLookup{}, err
 	}
-	byID := make(map[string]PublicProfileSummary, len(records))
-	for _, rec := range records {
-		byID[rec.Profile.ID] = PublicProfileSummary{
-			ID:              rec.Profile.ID,
-			Nickname:        rec.Profile.Nickname,
-			AvatarVersionID: rec.Profile.AvatarVersionID,
-		}
+	liveDigest, _, err := s.liveLookupRevisionDigest(ctx, unique)
+	if err != nil {
+		return PublicProfileLookup{}, err
 	}
-	out := PublicProfileLookup{
-		Items:      make([]PublicProfileSummary, 0, len(byID)),
-		MissingIDs: make([]string, 0),
+	entry, err := s.lookupPublicProfilesCached(ctx, unique, liveDigest)
+	if err != nil {
+		return PublicProfileLookup{}, err
 	}
-	for _, id := range unique {
-		if summary, ok := byID[id]; ok {
-			out.Items = append(out.Items, summary)
-		} else {
-			out.MissingIDs = append(out.MissingIDs, id)
-		}
-	}
-	return out, nil
+	return clonePublicProfileLookup(entry.lookup), nil
 }
 
 // ReviewAuthor contains only the fields used for review attribution and

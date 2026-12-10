@@ -2,10 +2,10 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"testing"
 	"time"
@@ -75,27 +75,27 @@ func TestProfilesPolicyDescriptorsAndDynamicCoolingDays(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := t.Context()
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 	name := fmt.Sprintf("profiles_policy_%d", time.Now().UnixNano())
-	if _, err := db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err := db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		owner.Close()
-		_, _ = db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
+		_, _ = db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
 	})
 	if err := postgres.Migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	pgRepo := &postgres.Repository{DB: owner}
+	pgRepo := &postgres.Repository{Pool: owner}
 	svc, err := p.New(pgRepo)
 	if err != nil {
 		t.Fatal(err)

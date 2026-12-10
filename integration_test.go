@@ -2,12 +2,11 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"sync"
 	"testing"
@@ -20,17 +19,17 @@ func TestProfileOwnershipReplayConcurrentRevisionAndRuntimeRole(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, e := sql.Open("pgx", dsn)
+	db, e := pgxpool.New(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer db.Close()
 	name := fmt.Sprintf("profiles_%d", time.Now().UnixNano())
-	if _, e = db.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = db.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	defer db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-	owner, e := sql.Open("pgx", dsn+" dbname="+name)
+	defer db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+	owner, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -39,23 +38,27 @@ func TestProfileOwnershipReplayConcurrentRevisionAndRuntimeRole(t *testing.T) {
 		t.Fatal(e)
 	}
 	role := name + "_runtime"
-	if _, e = owner.Exec(runtimeRoleSQL(role) + `CREATE SCHEMA foreign_data;CREATE TABLE foreign_data.secret(value text);`); e != nil {
+	if _, e = owner.Exec(ctx, runtimeRoleSQL(role)+`CREATE SCHEMA foreign_data;CREATE TABLE foreign_data.secret(value text);`); e != nil {
 		t.Fatal(e)
 	}
-	defer func() { owner.Close(); db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`); db.Exec(`DROP ROLE ` + role) }()
-	runtime, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	defer func() {
+		owner.Close()
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
+	}()
+	runtime, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer runtime.Close()
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if e = repo.CheckRuntime(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if e = (&postgres.Repository{DB: owner}).CheckRuntime(ctx); e == nil {
+	if e = (&postgres.Repository{Pool: owner}).CheckRuntime(ctx); e == nil {
 		t.Fatal("migration identity accepted")
 	}
-	if _, e = runtime.Exec(`SELECT * FROM foreign_data.secret`); e == nil {
+	if _, e = runtime.Exec(ctx, `SELECT * FROM foreign_data.secret`); e == nil {
 		t.Fatal("foreign schema readable")
 	}
 	s, _ := p.New(repo)
@@ -97,7 +100,7 @@ func TestProfileOwnershipReplayConcurrentRevisionAndRuntimeRole(t *testing.T) {
 		t.Fatal("login overwrote profile", v, e)
 	}
 	var count int
-	if e = owner.QueryRow(`SELECT count(*) FROM profiles.events`).Scan(&count); e != nil || count != 2 {
+	if e = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.events`).Scan(&count); e != nil || count != 2 {
 		t.Fatal("incorrect business effects", count, e)
 	}
 }

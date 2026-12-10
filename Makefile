@@ -12,6 +12,7 @@ check: check-generated
 	test -n "$(STUHELPER_PROFILES_TEST_DSN)"
 	pnpm exec stuhelper-check repository
 	pnpm run check:docs
+	pnpm exec stuhelper-check standards --gates=go-pgxpool,go-sqlc,go-outbox,go-etag --require-l3-cache --require-outbox
 	test -z "$$(gofmt -l .)"
 	go vet ./...
 	go test -race -count=1 ./...
