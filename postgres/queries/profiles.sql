@@ -11,7 +11,8 @@ SELECT (
    ('profiles.expire_profile_request(text,text,text,timestamptz)'),
    ('profiles.expire_closure_request(text,text,text,timestamptz)'),
    ('profiles.erase_closed_account_requests(text,text)'),
-   ('profiles.cleanup_expired(timestamptz,integer)')
+   ('profiles.cleanup_expired(timestamptz,integer)'),
+   ('profiles.prune_delivered_outbox(timestamptz,integer)')
   ) AS required(signature)
   WHERE has_function_privilege(to_regprocedure(signature), 'EXECUTE') IS NOT TRUE
  )
@@ -97,6 +98,9 @@ WHERE issuer = $1 AND subject = $2;
 -- name: CleanupExpired :one
 SELECT requests_deleted::integer, closure_requests_deleted::integer, closures_deleted::integer, closure_events_deleted::integer
 FROM profiles.cleanup_expired($1::timestamptz, $2::integer);
+
+-- name: CallPruneDeliveredOutbox :one
+SELECT profiles.prune_delivered_outbox($1::timestamptz, $2::integer)::bigint;
 
 -- name: GetInformationProfile :one
 SELECT profile.account_state, profile.public_id, profile.nickname, profile.revision, profile.bio, profile.visibility, profile.group_card_consent,

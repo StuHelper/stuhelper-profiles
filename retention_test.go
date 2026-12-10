@@ -59,6 +59,7 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 			"profiles.expire_closure_request(text,text,text,timestamptz)",
 			"profiles.erase_closed_account_requests(text,text)",
 			"profiles.cleanup_expired(timestamptz,integer)",
+			"profiles.prune_delivered_outbox(timestamptz,integer)",
 		} {
 			if _, err := owner.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+signature+" FROM "+role); err != nil {
 				t.Fatal(err)

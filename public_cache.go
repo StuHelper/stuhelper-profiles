@@ -3,7 +3,6 @@ package profiles
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -39,6 +38,7 @@ type cachedLookupEntry struct {
 func (s *Service) initCaches() {
 	s.cacheOnce.Do(func() {
 		s.publicRecordCache = cache.New[string, PublicRecord](defaultPublicRecordCacheSize, defaultPublicCacheTTL)
+		s.publicPayloadCache = cache.New[string, transport.EncodedPayload](defaultPublicRecordCacheSize, defaultPublicCacheTTL)
 		s.lookupCache = cache.New[string, cachedLookupEntry](defaultLookupCacheSize, defaultPublicCacheTTL)
 	})
 }
@@ -53,11 +53,15 @@ func (s *Service) invalidatePublicCache(publicID string) {
 		s.publicRecordCache.InvalidateFunc(func(key string) bool {
 			return key == publicID || strings.HasPrefix(key, prefix)
 		})
+		s.publicPayloadCache.InvalidateFunc(func(key string) bool {
+			return key == publicID || strings.HasPrefix(key, prefix)
+		})
 		s.lookupCache.InvalidateFunc(func(key string) bool {
 			return strings.Contains(key, publicID)
 		})
 	} else {
 		s.publicRecordCache.InvalidateAll()
+		s.publicPayloadCache.InvalidateAll()
 		s.lookupCache.InvalidateAll()
 	}
 }
@@ -68,6 +72,7 @@ func (s *Service) purgePublicCache() {
 	}
 	s.initCaches()
 	s.publicRecordCache.InvalidateAll()
+	s.publicPayloadCache.InvalidateAll()
 	s.lookupCache.InvalidateAll()
 }
 
@@ -255,74 +260,68 @@ func (s *Service) LookupPublicProfilesEncoded(ctx context.Context, ids []string)
 	return entry.payload, nil
 }
 
-func matchesIfNoneMatchLine(line, tag string) bool {
-	trimmed := strings.Trim(line, " \t")
-	if trimmed == "*" {
-		return true
+func (s *Service) publicProfileEncoded(ctx context.Context, id string) (transport.EncodedPayload, error) {
+	s.initCaches()
+	cacheKey := id
+	if revReader, ok := s.repo.(PublicRevisionReader); ok {
+		rev, err := revReader.PublicRevision(ctx, id)
+		if err != nil {
+			return transport.EncodedPayload{}, err
+		}
+		cacheKey = id + ":" + strconv.FormatInt(rev, 10)
 	}
-	line = trimmed
-	for emptyElements := 0; line != ""; {
-		line = strings.TrimLeft(line, " \t")
-		if line == "" {
-			return false
+	return s.publicPayloadCache.Get(ctx, cacheKey, func(loadCtx context.Context) (transport.EncodedPayload, error) {
+		record, err := s.getPublicRecordCached(loadCtx, id)
+		if err != nil {
+			return transport.EncodedPayload{}, err
 		}
-		if line[0] == ',' {
-			emptyElements++
-			if emptyElements > 32 {
-				return false
-			}
-			line = line[1:]
-			continue
+		resolved := s.resolvePublicRecords(loadCtx, []PublicRecord{record})[0]
+		raw, err := json.Marshal(resolved)
+		if err != nil {
+			return transport.EncodedPayload{}, ErrUnavailable
 		}
-		if strings.HasPrefix(line, "W/") {
-			line = line[2:]
-		}
-		if !strings.HasPrefix(line, `"`) {
-			return false
-		}
-		closeQuote := strings.IndexByte(line[1:], '"')
-		if closeQuote < 0 {
-			return false
-		}
-		token, rest := line[:closeQuote+2], strings.TrimLeft(line[closeQuote+2:], " \t")
-		if rest != "" && rest[0] != ',' {
-			return false
-		}
-		if token == tag {
-			return true
-		}
-		if rest == "" {
-			return false
-		}
-		line = rest[1:]
-	}
-	return false
+		sum := sha256.Sum256(raw)
+		return transport.EncodedPayload{
+			ETagRevision: strconv.FormatInt(record.Profile.Revision, 10) + ":" + hex.EncodeToString(sum[:12]),
+			RawJSON:      raw,
+		}, nil
+	})
 }
 
-func matchesConditionalETag(r *http.Request, scopeVary, etagRevision string) bool {
-	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) || scopeVary == "" || etagRevision == "" {
-		return false
+// ServePublicProfile writes a conditional HTTP response for GET /api/v1/profiles/{id}
+// using live revision validation and the L3 ReadThroughCache so repeated requests
+// reuse pre-encoded JSON and skip DB/Facts loads and JSON marshaling.
+func (s *Service) ServePublicProfile(w http.ResponseWriter, r *http.Request, scopeVary, id string) error {
+	if !validUUID(id) {
+		return ErrNotFound
 	}
-	headers := r.Header.Values("If-None-Match")
-	if len(headers) == 0 {
-		return false
-	}
-	enc := base64.RawURLEncoding.EncodeToString
-	scope := sha256.Sum256([]byte(scopeVary))
-	tag := `"v1:` + enc(scope[:]) + ":" + enc([]byte(etagRevision)) + `"`
-	for _, line := range headers {
-		if matchesIfNoneMatchLine(line, tag) {
-			return true
+	if s.Facts == nil {
+		if revReader, ok := s.repo.(PublicRevisionReader); ok {
+			rev, err := revReader.PublicRevision(r.Context(), id)
+			if err != nil {
+				return err
+			}
+			return transport.RespondConditionalRevision(w, r, scopeVary, strconv.FormatInt(rev, 10), false, func() (any, error) {
+				record, err := s.getPublicRecordCached(r.Context(), id)
+				if err != nil {
+					return nil, err
+				}
+				return basePublicProfile(record.Profile), nil
+			})
 		}
 	}
-	return false
+	payload, err := s.publicProfileEncoded(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	transport.RespondConditionalBytes(w, r, scopeVary, false, payload)
+	return nil
 }
 
 // ServeLookupPublicProfiles writes a conditional HTTP response for GET /api/v1/profiles/lookup
 // after the caller has already performed live authentication, authorization, and guard checks.
 // When the repository supports live revision checks, matching If-None-Match requests return 304
-// without loading profile details or marshaling JSON; any 200 response always emits the exact
-// ETagRevision belonging to the returned JSON payload.
+// without loading profile details or marshaling JSON.
 func (s *Service) ServeLookupPublicProfiles(w http.ResponseWriter, r *http.Request, scopeVary string, ids []string) error {
 	unique, err := normalizeLookupIDs(ids)
 	if err != nil {
@@ -332,20 +331,14 @@ func (s *Service) ServeLookupPublicProfiles(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
-	if hasLiveRev && matchesConditionalETag(r, scopeVary, liveDigest) {
-		transport.RespondConditionalJSON(w, r, transport.ConditionalOptions{
-			ScopeVary:    scopeVary,
-			ETagRevision: liveDigest,
-			Public:       false,
-			ComputeBody: func() (any, error) {
-				entry, err := s.lookupPublicProfilesCached(r.Context(), unique, liveDigest)
-				if err != nil {
-					return nil, err
-				}
-				return json.RawMessage(entry.payload.RawJSON), nil
-			},
+	if hasLiveRev {
+		return transport.RespondConditionalRevision(w, r, scopeVary, liveDigest, false, func() (any, error) {
+			entry, err := s.lookupPublicProfilesCached(r.Context(), unique, liveDigest)
+			if err != nil {
+				return nil, err
+			}
+			return json.RawMessage(entry.payload.RawJSON), nil
 		})
-		return nil
 	}
 	entry, err := s.lookupPublicProfilesCached(r.Context(), unique, liveDigest)
 	if err != nil {
