@@ -454,5 +454,9 @@ func ValidClosureProgress(v Closure) bool {
 			return false
 		}
 	}
-	return v.PointsPolicy == PointsPolicy && v.CoolingEndsAt.Equal(v.RequestedAt.Add(7*24*time.Hour)) && (v.State != "closed" || len(v.CompletedSteps) == 4)
+	cooling := v.CoolingEndsAt.Sub(v.RequestedAt)
+	validCooling := cooling >= time.Duration(minAccountClosureCoolingDays)*24*time.Hour &&
+		cooling <= time.Duration(maxAccountClosureCoolingDays)*24*time.Hour &&
+		cooling%(24*time.Hour) == 0
+	return v.PointsPolicy == PointsPolicy && validCooling && (v.State != "closed" || len(v.CompletedSteps) == 4)
 }
