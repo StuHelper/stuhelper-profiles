@@ -260,17 +260,27 @@ func (s *Service) LookupPublicProfilesEncoded(ctx context.Context, ids []string)
 	return entry.payload, nil
 }
 
+type uncachedPublicPayload struct {
+	payload transport.EncodedPayload
+}
+
+func (e *uncachedPublicPayload) Error() string { return "uncached public payload" }
+
 func (s *Service) publicProfileEncoded(ctx context.Context, id string) (transport.EncodedPayload, error) {
 	s.initCaches()
 	cacheKey := id
+	var expectedRev int64
+	hasLiveRev := false
 	if revReader, ok := s.repo.(PublicRevisionReader); ok {
 		rev, err := revReader.PublicRevision(ctx, id)
 		if err != nil {
 			return transport.EncodedPayload{}, err
 		}
+		expectedRev = rev
+		hasLiveRev = true
 		cacheKey = id + ":" + strconv.FormatInt(rev, 10)
 	}
-	return s.publicPayloadCache.Get(ctx, cacheKey, func(loadCtx context.Context) (transport.EncodedPayload, error) {
+	payload, err := s.publicPayloadCache.Get(ctx, cacheKey, func(loadCtx context.Context) (transport.EncodedPayload, error) {
 		record, err := s.getPublicRecordCached(loadCtx, id)
 		if err != nil {
 			return transport.EncodedPayload{}, err
@@ -281,11 +291,25 @@ func (s *Service) publicProfileEncoded(ctx context.Context, id string) (transpor
 			return transport.EncodedPayload{}, ErrUnavailable
 		}
 		sum := sha256.Sum256(raw)
-		return transport.EncodedPayload{
+		built := transport.EncodedPayload{
 			ETagRevision: strconv.FormatInt(record.Profile.Revision, 10) + ":" + hex.EncodeToString(sum[:12]),
 			RawJSON:      raw,
-		}, nil
+		}
+		if (hasLiveRev && record.Profile.Revision != expectedRev) || (s.Facts != nil && resolved.FactsState == "unavailable") {
+			// Return the response without poisoning L3 under an outdated revision key
+			// or caching a transient facts-unavailable downgrade.
+			return transport.EncodedPayload{}, &uncachedPublicPayload{payload: built}
+		}
+		return built, nil
 	})
+	if err != nil {
+		var uncached *uncachedPublicPayload
+		if errors.As(err, &uncached) {
+			return uncached.payload, nil
+		}
+		return transport.EncodedPayload{}, err
+	}
+	return payload, nil
 }
 
 // ServePublicProfile writes a conditional HTTP response for GET /api/v1/profiles/{id}
