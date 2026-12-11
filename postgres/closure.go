@@ -499,7 +499,7 @@ func (r *Repository) advanceClosure(ctx context.Context, actor p.Principal, id, 
 		{"billing"},
 		{},
 		{"open-platform", "storage", "storage-contribution"},
-		{"reviews", "resources", "favorites", "qq-binding", "verification", "legal", "notifications"},
+		{"reviews", "resources", "favorites", "qq-binding", "verification", "legal", "notifications", "community"},
 	}
 	for _, name := range skipped {
 		if !slices.Contains(allowed[step], name) {

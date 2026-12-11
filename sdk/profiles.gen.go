@@ -117,6 +117,7 @@ func (e ClosurePointsPolicy) Valid() bool {
 // Defines values for ClosureSkippedModules.
 const (
 	Billing             ClosureSkippedModules = "billing"
+	Community           ClosureSkippedModules = "community"
 	Favorites           ClosureSkippedModules = "favorites"
 	Legal               ClosureSkippedModules = "legal"
 	Notifications       ClosureSkippedModules = "notifications"
@@ -133,6 +134,8 @@ const (
 func (e ClosureSkippedModules) Valid() bool {
 	switch e {
 	case Billing:
+		return true
+	case Community:
 		return true
 	case Favorites:
 		return true

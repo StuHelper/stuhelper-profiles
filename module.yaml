@@ -33,6 +33,8 @@ optional:
     api: 1
   - id: notifications
     api: 1
+  - id: community
+    api: 1
 capabilities:
   - profiles.information-query
   - profiles.group-card.read

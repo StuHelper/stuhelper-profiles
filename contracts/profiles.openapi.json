@@ -2528,7 +2528,8 @@
                 "qq-binding",
                 "verification",
                 "legal",
-                "notifications"
+                "notifications",
+                "community"
               ]
             },
             "uniqueItems": true,
