@@ -203,6 +203,40 @@ func (s *Service) PublicByIDs(ctx context.Context, ids []string) (map[string]Pub
 	return out, nil
 }
 
+// PublicProfileSummary is the lean nickname and avatar projection returned by
+// GET /api/v1/profiles/lookup for DataLoader batch hydration without resolving
+// full profile bios, visibility preferences, or qualification affiliations.
+type PublicProfileSummary struct {
+	ID              string `json:"id"`
+	Nickname        string `json:"nickname"`
+	AvatarVersionID string `json:"avatar_version_id,omitempty"`
+}
+
+// PublicProfileLookup is the bounded batch response for GET /api/v1/profiles/lookup.
+type PublicProfileLookup struct {
+	Items      []PublicProfileSummary `json:"items"`
+	MissingIDs []string               `json:"missing_ids"`
+}
+
+// LookupPublicProfiles resolves 1..100 public profile UUIDs through the shared
+// live visibility/revision check and L3 ReadThroughCache, projecting only summary
+// fields (ID, nickname, avatar short identifier) in deterministic order.
+func (s *Service) LookupPublicProfiles(ctx context.Context, ids []string) (PublicProfileLookup, error) {
+	unique, err := normalizeLookupIDs(ids)
+	if err != nil {
+		return PublicProfileLookup{}, err
+	}
+	liveDigest, _, err := s.liveLookupRevisionDigest(ctx, unique)
+	if err != nil {
+		return PublicProfileLookup{}, err
+	}
+	entry, err := s.lookupPublicProfilesCached(ctx, unique, liveDigest)
+	if err != nil {
+		return PublicProfileLookup{}, err
+	}
+	return clonePublicProfileLookup(entry.lookup), nil
+}
+
 // ReviewAuthor contains only the fields used for review attribution and
 // department disclosure. Closed accounts carry no profile values.
 type ReviewAuthor struct {

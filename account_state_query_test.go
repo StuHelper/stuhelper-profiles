@@ -2,13 +2,13 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"testing"
 	"time"
@@ -36,17 +36,17 @@ func TestAccountStateIsolationClosureErasureAndInformationQuery(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 
 	name := fmt.Sprintf("profiles_a01_a08_%d", time.Now().UnixNano())
-	if _, err = db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err = db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,21 +54,21 @@ func TestAccountStateIsolationClosureErasureAndInformationQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := name + "_runtime"
-	if _, err = owner.Exec(runtimeRoleSQL(role)); err != nil {
+	if _, err = owner.Exec(ctx, runtimeRoleSQL(role)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		owner.Close()
-		db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-		db.Exec(`DROP ROLE ` + role)
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
 	})
-	runtime, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	runtime, err := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { runtime.Close() })
 
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if err = repo.CheckRuntime(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestAccountStateIsolationClosureErasureAndInformationQuery(t *testing.T) {
 	}
 
 	// A-08.2: Missing event rows must not trigger a NULL scan 503 failure.
-	if _, err = owner.Exec(`DELETE FROM profiles.events WHERE subject='alice'`); err != nil {
+	if _, err = owner.Exec(ctx, `DELETE FROM profiles.events WHERE subject='alice'`); err != nil {
 		t.Fatal(err)
 	}
 	records, err := svc.Query(ctx, admin, p.Query{
@@ -191,13 +191,13 @@ func TestAccountStateIsolationClosureErasureAndInformationQuery(t *testing.T) {
 
 	// A-01.2: Verify database erasure of historical request snapshots, closure_requests, consent, and visibility.
 	var aliceReqCount, bobReqCount, aliceClosureReqCount int
-	if err = owner.QueryRow(`SELECT count(*) FROM profiles.requests WHERE subject='alice'`).Scan(&aliceReqCount); err != nil {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.requests WHERE subject='alice'`).Scan(&aliceReqCount); err != nil {
 		t.Fatal(err)
 	}
-	if err = owner.QueryRow(`SELECT count(*) FROM profiles.requests WHERE subject='bob'`).Scan(&bobReqCount); err != nil {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.requests WHERE subject='bob'`).Scan(&bobReqCount); err != nil {
 		t.Fatal(err)
 	}
-	if err = owner.QueryRow(`SELECT count(*) FROM profiles.closure_requests WHERE actor_subject='alice'`).Scan(&aliceClosureReqCount); err != nil {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.closure_requests WHERE actor_subject='alice'`).Scan(&aliceClosureReqCount); err != nil {
 		t.Fatal(err)
 	}
 	if aliceReqCount != 0 || bobReqCount != 1 || aliceClosureReqCount != 0 {
@@ -206,7 +206,7 @@ func TestAccountStateIsolationClosureErasureAndInformationQuery(t *testing.T) {
 
 	var rawVis, rawConsent []byte
 	var storedNick, storedBio, storedState string
-	if err = owner.QueryRow(`SELECT nickname,bio,account_state,visibility,group_card_consent FROM profiles.profiles WHERE subject='alice'`).Scan(&storedNick, &storedBio, &storedState, &rawVis, &rawConsent); err != nil {
+	if err = owner.QueryRow(ctx, `SELECT nickname,bio,account_state,visibility,group_card_consent FROM profiles.profiles WHERE subject='alice'`).Scan(&storedNick, &storedBio, &storedState, &rawVis, &rawConsent); err != nil {
 		t.Fatal(err)
 	}
 	var gotVis p.Visibility

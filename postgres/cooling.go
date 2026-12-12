@@ -2,49 +2,87 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
 
 	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const coolingSchema = `
-CREATE TABLE IF NOT EXISTS profiles.cooling_intents(
- closure_id text PRIMARY KEY, issuer text NOT NULL, subject text NOT NULL,
- request_key text NOT NULL, cancelled boolean NOT NULL DEFAULT false,
- retry_at timestamptz NOT NULL DEFAULT statement_timestamp()
-);
-CREATE UNIQUE INDEX IF NOT EXISTS cooling_preparation_owner ON profiles.cooling_intents(issuer,subject) WHERE NOT cancelled;
-CREATE INDEX IF NOT EXISTS cooling_intent_due ON profiles.cooling_intents(retry_at,closure_id);
-`
+func (r *Repository) LookupCoolingIntent(ctx context.Context, owner p.Principal, key string) (p.CoolingIntent, bool, error) {
+	item := p.CoolingIntent{Owner: owner, Key: key}
+	q := db.New(r.Pool)
+	state, err := q.GetAccountState(ctx, db.GetAccountStateParams{
+		Issuer:  owner.Issuer,
+		Subject: owner.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return item, false, nil
+	}
+	if err != nil {
+		return item, false, p.ErrUnavailable
+	}
+	if state != "active" {
+		return item, true, p.ErrClosed
+	}
+	row, err := q.GetActiveCoolingIntent(ctx, db.GetActiveCoolingIntentParams{
+		Issuer:  owner.Issuer,
+		Subject: owner.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return item, false, nil
+	}
+	if err != nil {
+		return item, false, p.ErrUnavailable
+	}
+	if row.RequestKey != key {
+		return item, true, p.ErrConflict
+	}
+	item.ClosureID = row.ClosureID
+	item.CoolingSeconds = int(row.CoolingSeconds)
+	return item, true, nil
+}
 
 func (r *Repository) PrepareCooling(ctx context.Context, owner p.Principal, key string, now time.Time) (p.CoolingIntent, error) {
 	item := p.CoolingIntent{Owner: owner, Key: key}
-	tx, err := r.DB.BeginTx(ctx, nil)
+	tx, err := r.Pool.Begin(ctx)
 	if err != nil {
 		return item, p.ErrUnavailable
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
 	actor, _ := json.Marshal(owner)
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,734125))`, string(actor)); err != nil {
+	if err = q.LockClosureActor(ctx, string(actor)); err != nil {
 		return item, p.ErrUnavailable
 	}
-	if _, err = tx.ExecContext(ctx, `SELECT profiles.expire_closure_request($1,$2,$3,$4)`, owner.Issuer, owner.Subject, key, now); err != nil {
+	if err = q.ExpireClosureRequest(ctx, db.ExpireClosureRequestParams{
+		OwnerIssuer:  owner.Issuer,
+		OwnerSubject: owner.Subject,
+		RequestKey:   key,
+		RequestedAt:  pgTime(now),
+	}); err != nil {
 		return item, p.ErrUnavailable
 	}
-	var prior bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM profiles.closure_requests WHERE actor_issuer=$1 AND actor_subject=$2 AND key=$3)`, owner.Issuer, owner.Subject, key).Scan(&prior)
+	prior, err := q.ClosureRequestExists(ctx, db.ClosureRequestExistsParams{
+		ActorIssuer:  owner.Issuer,
+		ActorSubject: owner.Subject,
+		Key:          key,
+	})
 	if err != nil {
 		return item, p.ErrUnavailable
 	}
 	if prior {
 		return item, nil
 	}
-	var state string
-	err = tx.QueryRowContext(ctx, `SELECT account_state FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, owner.Issuer, owner.Subject).Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) {
+	state, err := q.GetAccountStateForUpdate(ctx, db.GetAccountStateForUpdateParams{
+		Issuer:  owner.Issuer,
+		Subject: owner.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return item, p.ErrNotFound
 	}
 	if err != nil {
@@ -53,49 +91,82 @@ func (r *Repository) PrepareCooling(ctx context.Context, owner p.Principal, key 
 	if state != "active" {
 		return item, p.ErrClosed
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM profiles.closures WHERE issuer=$1 AND subject=$2 AND state<>'cancelled')`, owner.Issuer, owner.Subject).Scan(&prior); err != nil {
-		return item, p.ErrUnavailable
-	}
-	if prior {
-		return item, p.ErrConflict
-	}
-	var stored string
-	err = tx.QueryRowContext(ctx, `INSERT INTO profiles.cooling_intents(closure_id,issuer,subject,request_key) VALUES(gen_random_uuid()::text,$1,$2,$3)
-      ON CONFLICT(issuer,subject) WHERE NOT cancelled DO UPDATE SET issuer=excluded.issuer RETURNING closure_id,request_key`, owner.Issuer, owner.Subject, key).Scan(&item.ClosureID, &stored)
+	activeClosure, err := q.ActiveClosureExists(ctx, db.ActiveClosureExistsParams{
+		Issuer:  owner.Issuer,
+		Subject: owner.Subject,
+	})
 	if err != nil {
 		return item, p.ErrUnavailable
 	}
-	if stored != key {
+	if activeClosure {
 		return item, p.ErrConflict
 	}
-	if err := tx.Commit(); err != nil {
+	existing, err := q.GetActiveCoolingIntentForUpdate(ctx, db.GetActiveCoolingIntentForUpdateParams{
+		Issuer:  owner.Issuer,
+		Subject: owner.Subject,
+	})
+	if err == nil {
+		if existing.RequestKey != key {
+			return item, p.ErrConflict
+		}
+		item.ClosureID = existing.ClosureID
+		item.CoolingSeconds = int(existing.CoolingSeconds)
+		if err := tx.Commit(ctx); err != nil {
+			return item, p.ErrUnavailable
+		}
+		return item, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return item, p.ErrUnavailable
+	}
+	if coolErr := p.ClosureCoolingErrorFor(ctx); coolErr != nil {
+		return item, coolErr
+	}
+	coolingSeconds := int32(p.ClosureCoolingDurationFor(ctx) / time.Second)
+	upserted, err := q.UpsertCoolingIntent(ctx, db.UpsertCoolingIntentParams{
+		Issuer:         owner.Issuer,
+		Subject:        owner.Subject,
+		RequestKey:     key,
+		CoolingSeconds: pgtype.Int4{Int32: coolingSeconds, Valid: true},
+	})
+	if err != nil {
+		return item, p.ErrUnavailable
+	}
+	if upserted.RequestKey != key {
+		return item, p.ErrConflict
+	}
+	item.ClosureID = upserted.ClosureID
+	item.CoolingSeconds = int(upserted.CoolingSeconds)
+	if err := tx.Commit(ctx); err != nil {
 		return item, p.ErrUnavailable
 	}
 	return item, nil
 }
 
 func (r *Repository) PendingCooling(ctx context.Context, limit int) ([]p.CoolingIntent, error) {
-	rows, err := r.DB.QueryContext(ctx, `WITH due AS (SELECT closure_id FROM profiles.cooling_intents WHERE retry_at<=statement_timestamp() ORDER BY retry_at,closure_id LIMIT $1 FOR UPDATE SKIP LOCKED)
- UPDATE profiles.cooling_intents i SET retry_at=statement_timestamp()+interval '1 minute' FROM due WHERE i.closure_id=due.closure_id RETURNING i.issuer,i.subject,i.closure_id,i.request_key,i.cancelled`, limit)
+	rows, err := db.New(r.Pool).ClaimPendingCoolingIntents(ctx, int32(limit))
 	if err != nil {
 		return nil, p.ErrUnavailable
 	}
-	defer rows.Close()
-	var items []p.CoolingIntent
-	for rows.Next() {
-		var item p.CoolingIntent
-		if err := rows.Scan(&item.Owner.Issuer, &item.Owner.Subject, &item.ClosureID, &item.Key, &item.Cancelled); err != nil {
-			return nil, p.ErrUnavailable
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, p.ErrUnavailable
+	items := make([]p.CoolingIntent, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, p.CoolingIntent{
+			Owner:          p.Principal{Issuer: row.Issuer, Subject: row.Subject},
+			ClosureID:      row.ClosureID,
+			Key:            row.RequestKey,
+			Cancelled:      row.Cancelled,
+			CoolingSeconds: int(row.CoolingSeconds),
+		})
 	}
 	return items, nil
 }
+
 func (r *Repository) AcknowledgeCooling(ctx context.Context, item p.CoolingIntent) error {
-	_, err := r.DB.ExecContext(ctx, `DELETE FROM profiles.cooling_intents WHERE closure_id=$1 AND issuer=$2 AND subject=$3 AND cancelled`, item.ClosureID, item.Owner.Issuer, item.Owner.Subject)
+	err := db.New(r.Pool).DeleteCancelledCoolingIntent(ctx, db.DeleteCancelledCoolingIntentParams{
+		ClosureID: item.ClosureID,
+		Issuer:    item.Owner.Issuer,
+		Subject:   item.Owner.Subject,
+	})
 	if err != nil {
 		return p.ErrUnavailable
 	}

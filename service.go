@@ -10,6 +10,10 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/StuHelper/stuhelper-platform/cache"
+	"github.com/StuHelper/stuhelper-platform/policy"
+	"github.com/StuHelper/stuhelper-platform/transport"
 )
 
 var (
@@ -147,10 +151,15 @@ type Service struct {
 	ClosureEffects        ClosureEffects
 	CoolingControl        CoolingControl
 	Facts                 PublicFacts
+	Policies              *policy.Store
 	closureMu             sync.Mutex
 	closureTurns          map[string]chan struct{}
 	dueClosureMu          sync.Mutex
 	dueClosureAfter       ClosureWorkCursor
+	cacheOnce             sync.Once
+	publicRecordCache     *cache.ReadThroughCache[string, PublicRecord]
+	publicPayloadCache    *cache.ReadThroughCache[string, transport.EncodedPayload]
+	lookupCache           *cache.ReadThroughCache[string, cachedLookupEntry]
 }
 
 func New(repo Repository) (*Service, error) {
@@ -187,7 +196,11 @@ func (s *Service) Ensure(ctx context.Context, p Principal, name string) (Profile
 		return Profile{}, inputError("principal", "principal_invalid")
 	}
 	if name == "" {
-		return s.repo.Ensure(ctx, p, name)
+		out, err := s.repo.Ensure(ctx, p, name)
+		if err == nil {
+			s.invalidatePublicCache(out.ID)
+		}
+		return out, err
 	}
 	if err := ValidateNickname(name); err != nil {
 		return Profile{}, err
@@ -201,10 +214,18 @@ func (s *Service) Ensure(ctx context.Context, p Principal, name string) (Profile
 			return Profile{}, err
 		}
 		if choice.State != "" {
-			return repo.EnsureWithNickname(ctx, p, "", choice)
+			out, err := repo.EnsureWithNickname(ctx, p, "", choice)
+			if err == nil {
+				s.invalidatePublicCache(out.ID)
+			}
+			return out, err
 		}
 	}
-	return s.repo.Ensure(ctx, p, name)
+	out, err := s.repo.Ensure(ctx, p, name)
+	if err == nil {
+		s.invalidatePublicCache(out.ID)
+	}
+	return out, err
 }
 func (s *Service) Save(ctx context.Context, p Principal, key string, revision int64, name string) (Profile, error) {
 	return s.Update(ctx, p, key, Update{Nickname: name, Revision: revision})
@@ -259,16 +280,25 @@ func (s *Service) Update(ctx context.Context, p Principal, key string, in Update
 }
 
 func (s *Service) saveUpdate(ctx context.Context, p Principal, key string, in Update) (Profile, error) {
+	var (
+		out Profile
+		err error
+	)
 	if r, ok := s.repo.(updateAtRepository); ok {
-		return r.UpdateAt(ctx, p, key, in, s.now())
+		out, err = r.UpdateAt(ctx, p, key, in, s.now())
+	} else {
+		out, err = s.repo.Update(ctx, p, key, in)
 	}
-	return s.repo.Update(ctx, p, key, in)
+	if err == nil {
+		s.invalidatePublicCache(out.ID)
+	}
+	return out, err
 }
 func (s *Service) Public(ctx context.Context, id string) (PublicProfile, error) {
 	if !validUUID(id) {
 		return PublicProfile{}, ErrNotFound
 	}
-	record, e := s.repo.Public(ctx, id)
+	record, e := s.getPublicRecordCached(ctx, id)
 	if e != nil {
 		return PublicProfile{}, e
 	}

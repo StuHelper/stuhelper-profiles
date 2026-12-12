@@ -1,3 +1,94 @@
+CREATE SCHEMA IF NOT EXISTS profiles;
+CREATE TABLE IF NOT EXISTS profiles.profiles(
+ issuer text NOT NULL,subject text NOT NULL,
+ nickname text NOT NULL CHECK(char_length(nickname)<=20),
+ revision bigint NOT NULL CHECK(revision>0),
+ public_id text NOT NULL UNIQUE DEFAULT gen_random_uuid()::text,
+ bio text NOT NULL DEFAULT '' CHECK(char_length(bio)<=120),
+ visibility jsonb NOT NULL DEFAULT '{"school":true,"badge":true,"department":true,"grade":false,"reviews":true,"resources":true}',
+ account_state text NOT NULL DEFAULT 'active' CHECK(account_state IN('active','processing','closed')),
+ PRIMARY KEY(issuer,subject));
+CREATE TABLE IF NOT EXISTS profiles.requests(issuer text NOT NULL,subject text NOT NULL,key text NOT NULL,digest text NOT NULL,result jsonb NOT NULL,PRIMARY KEY(issuer,subject,key));
+CREATE TABLE IF NOT EXISTS profiles.events(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,issuer text NOT NULL,subject text NOT NULL,revision bigint NOT NULL,kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS profiles_events_owner_created_idx ON profiles.events(issuer,subject,created_at DESC);
+CREATE INDEX IF NOT EXISTS profiles_events_owner_id_idx ON profiles.events(issuer,subject,id DESC);
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS group_card_consent jsonb NOT NULL DEFAULT '{"school":false,"grade":false,"department":false,"name":false,"student_id":false,"gender":false,"nickname":false}';
+
+CREATE TABLE IF NOT EXISTS profiles.closures(id text PRIMARY KEY,issuer text NOT NULL,subject text NOT NULL,state text NOT NULL CHECK(state IN('cooling','cancelled','awaiting_assets','processing','closed')),result jsonb NOT NULL,created_at timestamptz NOT NULL);
+ALTER TABLE profiles.closures ADD COLUMN IF NOT EXISTS processing_until timestamptz;
+ALTER TABLE profiles.closures ADD COLUMN IF NOT EXISTS processing_lease_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_active_closure ON profiles.closures(issuer,subject) WHERE state<>'cancelled';
+CREATE INDEX IF NOT EXISTS profiles_closures_owner_created_idx ON profiles.closures(issuer,subject,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS profiles_closures_created_id_idx ON profiles.closures(created_at ASC,id ASC);
+CREATE INDEX IF NOT EXISTS profiles_closures_state_created_id_idx ON profiles.closures(state,created_at ASC,id ASC);
+CREATE INDEX IF NOT EXISTS profiles_closures_due_idx ON profiles.closures(created_at ASC,id ASC) WHERE state IN('cooling','awaiting_assets','processing');
+CREATE INDEX IF NOT EXISTS profiles_closures_background_runnable_idx ON profiles.closures(created_at,id)
+ WHERE state IN('cooling','awaiting_assets','processing') AND COALESCE(result->>'blocker','') IN ('','background_processing');
+CREATE TABLE IF NOT EXISTS profiles.closure_requests(actor_issuer text NOT NULL,actor_subject text NOT NULL,key text NOT NULL,action text NOT NULL,target text NOT NULL,result jsonb NOT NULL,PRIMARY KEY(actor_issuer,actor_subject,key));
+CREATE TABLE IF NOT EXISTS profiles.closure_events(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,closure_id text NOT NULL,action text NOT NULL,actor_issuer text NOT NULL,actor_subject text NOT NULL,created_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS profiles_closure_events_closure_idx ON profiles.closure_events(closure_id,id);
+CREATE INDEX IF NOT EXISTS profiles_closure_events_created_id_idx ON profiles.closure_events(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS profiles_closure_events_closure_id_idx ON profiles.closure_events(closure_id,created_at DESC,id DESC);
+
+
+CREATE TABLE IF NOT EXISTS profiles.closure_completions(
+ closure_id text COLLATE "C" PRIMARY KEY CHECK (closure_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'),
+ issuer text NOT NULL,
+ subject text NOT NULL,
+ completed_at timestamptz NOT NULL CHECK (isfinite(completed_at))
+);
+REVOKE ALL ON TABLE profiles.closure_completions FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION profiles.ack_closure_completion(p_closure_id text)
+RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+ DELETE FROM profiles.closure_completions WHERE closure_id=p_closure_id;
+$$;
+REVOKE ALL ON FUNCTION profiles.ack_closure_completion(text) FROM PUBLIC;
+
+
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS avatar_version_id text CHECK(avatar_version_id IS NULL OR (char_length(avatar_version_id)>=1 AND char_length(avatar_version_id)<=128));
+CREATE TABLE IF NOT EXISTS profiles.avatar_releases(issuer text NOT NULL,subject text NOT NULL,profile_id text NOT NULL,version_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(issuer,subject,version_id));
+
+
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS avatar_pending_version_id text CHECK(avatar_pending_version_id IS NULL OR char_length(avatar_pending_version_id) BETWEEN 1 AND 128);
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS avatar_submission_state text NOT NULL DEFAULT '' CHECK(
+	avatar_submission_state IN ('','pending','rejected','failed') AND
+	(avatar_submission_state='pending')=(avatar_pending_version_id IS NOT NULL));
+CREATE INDEX IF NOT EXISTS profile_avatar_pending_choice_idx ON profiles.profiles(issuer,subject) WHERE account_state='active' AND avatar_submission_state='pending';
+
+
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS nickname_pending_id text;
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS nickname_pending_value text CHECK(nickname_pending_value IS NULL OR char_length(nickname_pending_value) BETWEEN 1 AND 20);
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS nickname_submitted_at timestamptz;
+ALTER TABLE profiles.profiles ADD COLUMN IF NOT EXISTS nickname_submission_state text NOT NULL DEFAULT '' CHECK(
+	nickname_submission_state IN ('','pending','rejected') AND
+	(nickname_submission_state='pending')=(nickname_pending_id IS NOT NULL AND nickname_pending_value IS NOT NULL AND nickname_submitted_at IS NOT NULL));
+CREATE UNIQUE INDEX IF NOT EXISTS profile_nickname_pending_choice_idx ON profiles.profiles(nickname_pending_id) WHERE nickname_submission_state='pending';
+
+CREATE TABLE IF NOT EXISTS profiles.screening_settings(
+	singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+	revision bigint NOT NULL DEFAULT 1 CHECK(revision>0),
+	nickname_enabled boolean NOT NULL DEFAULT false,
+	nickname_rule text NOT NULL DEFAULT 'pass' CHECK(nickname_rule IN('pass','reject','refer')),
+	avatar_enabled boolean NOT NULL DEFAULT false,
+	avatar_rule text NOT NULL DEFAULT 'pass' CHECK(avatar_rule IN('pass','reject','refer')));
+INSERT INTO profiles.screening_settings(singleton) VALUES (true) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS profiles.screening_changes(
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	actor_issuer text NOT NULL, actor_subject text NOT NULL, key_hash text NOT NULL,
+	request jsonb NOT NULL, response jsonb NOT NULL, created_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS profiles_screening_changes_replay_idx ON profiles.screening_changes(actor_issuer,actor_subject,key_hash,created_at DESC);
+CREATE INDEX IF NOT EXISTS profiles_screening_changes_retention_idx ON profiles.screening_changes(created_at,id);
+
+CREATE TABLE IF NOT EXISTS profiles.nickname_review_decisions(
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	actor_issuer text NOT NULL, actor_subject text NOT NULL, key_hash text NOT NULL,
+	profile_id text NOT NULL, proposal_id text NOT NULL UNIQUE,
+	decision text NOT NULL CHECK(decision IN ('approve','reject')), created_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS profiles_nickname_review_replay_idx ON profiles.nickname_review_decisions(actor_issuer,actor_subject,key_hash,created_at DESC);
+CREATE INDEX IF NOT EXISTS profiles_nickname_review_retention_idx ON profiles.nickname_review_decisions(created_at,id);
+
 ALTER TABLE profiles.requests ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 CREATE INDEX IF NOT EXISTS profiles_requests_created_idx ON profiles.requests(created_at);
 ALTER TABLE profiles.closure_requests ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
@@ -151,3 +242,14 @@ BEGIN
 END;
 $$;
 REVOKE EXECUTE ON FUNCTION profiles.cleanup_expired(timestamptz,integer) FROM PUBLIC;
+
+
+CREATE TABLE IF NOT EXISTS profiles.cooling_intents(
+ closure_id text PRIMARY KEY, issuer text NOT NULL, subject text NOT NULL,
+ request_key text NOT NULL, cancelled boolean NOT NULL DEFAULT false,
+ retry_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+ cooling_seconds integer
+);
+ALTER TABLE profiles.cooling_intents ADD COLUMN IF NOT EXISTS cooling_seconds integer;
+CREATE UNIQUE INDEX IF NOT EXISTS cooling_preparation_owner ON profiles.cooling_intents(issuer,subject) WHERE NOT cancelled;
+CREATE INDEX IF NOT EXISTS cooling_intent_due ON profiles.cooling_intents(retry_at,closure_id);

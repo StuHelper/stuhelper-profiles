@@ -2,11 +2,11 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"slices"
 	"strings"
@@ -87,17 +87,17 @@ func TestClosureLeaseDisconnectPersistenceReplayAndAudit(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 
 	name := fmt.Sprintf("profiles_a05_a06_%d", time.Now().UnixNano())
-	if _, err = db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err = db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,21 +105,21 @@ func TestClosureLeaseDisconnectPersistenceReplayAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := name + "_runtime"
-	if _, err = owner.Exec(runtimeRoleSQL(role)); err != nil {
+	if _, err = owner.Exec(ctx, runtimeRoleSQL(role)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		owner.Close()
-		db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-		db.Exec(`DROP ROLE ` + role)
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
 	})
-	runtime, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	runtime, err := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { runtime.Close() })
 
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if err = repo.CheckRuntime(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestClosureLeaseDisconnectPersistenceReplayAndAudit(t *testing.T) {
 
 	// A-06.2 & A-06.3: Calling ProcessClosure with a new key on a closed request must not append fake approve events, and step events record admin actor.
 	var eventCountBefore int
-	if err = owner.QueryRow(`SELECT count(*) FROM profiles.closure_events WHERE closure_id=$1`, c2.ID).Scan(&eventCountBefore); err != nil {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.closure_events WHERE closure_id=$1`, c2.ID).Scan(&eventCountBefore); err != nil {
 		t.Fatal(err)
 	}
 	postClosed, err := svc1.ProcessClosure(ctx, admin1, "post-closed-key", c2.ID)
@@ -241,14 +241,14 @@ func TestClosureLeaseDisconnectPersistenceReplayAndAudit(t *testing.T) {
 		t.Fatalf("expected closed result on post-closed ProcessClosure, got %+v err=%v", postClosed, err)
 	}
 	var eventCountAfter int
-	if err = owner.QueryRow(`SELECT count(*) FROM profiles.closure_events WHERE closure_id=$1`, c2.ID).Scan(&eventCountAfter); err != nil {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.closure_events WHERE closure_id=$1`, c2.ID).Scan(&eventCountAfter); err != nil {
 		t.Fatal(err)
 	}
 	if eventCountAfter != eventCountBefore {
 		t.Fatalf("ProcessClosure on closed request appended %d spurious events", eventCountAfter-eventCountBefore)
 	}
 
-	rows, err := owner.Query(`SELECT action,actor_subject FROM profiles.closure_events WHERE closure_id=$1 ORDER BY id ASC`, c2.ID)
+	rows, err := owner.Query(ctx, `SELECT action,actor_subject FROM profiles.closure_events WHERE closure_id=$1 ORDER BY id ASC`, c2.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,12 +439,12 @@ func TestExpiredClosureWorkerCannotAdvanceOrReleaseReplacementLease(t *testing.T
 		t.Fatal(ctx.Err())
 	}
 	// Advance the test lease clock without sleeping or altering the application clock.
-	if _, err := repo.DB.ExecContext(ctx, `UPDATE profiles.closures SET processing_until=clock_timestamp()-interval '1 second' WHERE id=$1`, request.ID); err != nil {
+	if _, err := repo.Pool.Exec(ctx, `UPDATE profiles.closures SET processing_until=clock_timestamp()-interval '1 second' WHERE id=$1`, request.ID); err != nil {
 		t.Fatal(err)
 	}
 
 	second := &gatedClosureAssets{ClosureEffects: effects, entered: make(chan struct{}), release: make(chan struct{})}
-	restarted, err := p.New(&postgres.Repository{DB: repo.DB})
+	restarted, err := p.New(&postgres.Repository{Pool: repo.Pool})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,10 +2,11 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	p "github.com/StuHelper/stuhelper-profiles"
 	"time"
+
+	sq "github.com/Masterminds/squirrel"
+	p "github.com/StuHelper/stuhelper-profiles"
 )
 
 func (r *Repository) DueClosures(ctx context.Context, now time.Time, limit int) ([]p.Closure, error) {
@@ -20,7 +21,7 @@ func (r *Repository) DueClosures(ctx context.Context, now time.Time, limit int) 
 	return closures, nil
 }
 
-// RunnableClosures excludes cases already assigned to the administrator queue
+// RunnableClosures excludes cases that require a manual decision
 // and requests with a live processing lease on another process.
 func (r *Repository) RunnableClosures(ctx context.Context, now time.Time, after p.ClosureWorkCursor, limit int) ([]p.ClosureWorkCursor, error) {
 	rows, err := r.dueClosures(ctx, now, after, limit, true)
@@ -50,21 +51,24 @@ func (r *Repository) dueClosures(ctx context.Context, now time.Time, after p.Clo
 	out := make([]dueClosureRow, 0, limit)
 	cursor := after
 	cutoff := now.Add(-7*24*time.Hour + time.Millisecond)
-	query := `SELECT created_at,id,result FROM profiles.closures
- WHERE (state IN('awaiting_assets','processing') OR (state='cooling' AND created_at<=$1))`
-	if automatic {
-		query += ` AND COALESCE(result->>'blocker','') IN ('','background_processing') AND (processing_until IS NULL OR processing_until<=clock_timestamp())`
-	}
 
 	for len(out) < limit {
 		batch := limit - len(out)
-		var rows *sql.Rows
-		var err error
-		if cursor != (p.ClosureWorkCursor{}) {
-			rows, err = r.DB.QueryContext(ctx, query+` AND (created_at,id)>($3,$4) ORDER BY created_at,id LIMIT $2`, cutoff, batch, cursor.CreatedAt, cursor.ID)
-		} else {
-			rows, err = r.DB.QueryContext(ctx, query+` ORDER BY created_at,id LIMIT $2`, cutoff, batch)
+		sb := psql.Select("created_at", "id", "result").
+			From("profiles.closures").
+			Where(sq.Expr("(state IN ('awaiting_assets','processing') OR (state = 'cooling' AND created_at <= ?))", cutoff))
+		if automatic {
+			sb = sb.Where(sq.Expr("COALESCE(result->>'blocker', '') = ANY(?::text[]) AND (processing_until IS NULL OR processing_until <= clock_timestamp())", p.AutomaticClosureBlockers()))
 		}
+		if cursor != (p.ClosureWorkCursor{}) {
+			sb = sb.Where(sq.Expr("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.ID))
+		}
+		query, args, err := sb.OrderBy("created_at ASC", "id ASC").Limit(uint64(batch)).ToSql()
+		if err != nil {
+			return nil, p.ErrUnavailable
+		}
+
+		rows, err := r.Pool.Query(ctx, query, args...)
 		if err != nil {
 			return nil, p.ErrUnavailable
 		}

@@ -20,7 +20,7 @@ func TestAdminDirectoryChecksCurrentScopeBeforeLimit(t *testing.T) {
 	makeOwner := func(subject string) p.Principal { return p.Principal{Issuer: issuer, Subject: subject} }
 	insert := func(subject, id, nickname, state string) {
 		t.Helper()
-		if _, err := repo.DB.ExecContext(ctx, `INSERT INTO profiles.profiles(issuer,subject,public_id,nickname,revision,account_state)
+		if _, err := repo.Pool.Exec(ctx, `INSERT INTO profiles.profiles(issuer,subject,public_id,nickname,revision,account_state)
 			VALUES ($1,$2,$3,$4,1,$5)`, issuer, subject, id, nickname, state); err != nil {
 			t.Fatal(err)
 		}

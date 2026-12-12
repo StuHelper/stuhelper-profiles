@@ -2,11 +2,11 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"sync"
 	"testing"
@@ -65,17 +65,17 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, e := sql.Open("pgx", dsn)
+	db, e := pgxpool.New(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer db.Close()
 	name := fmt.Sprintf("closures_%d", time.Now().UnixNano())
-	if _, e = db.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = db.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	defer db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-	owner, e := sql.Open("pgx", dsn+" dbname="+name)
+	defer db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+	owner, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -84,23 +84,27 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 		t.Fatal(e)
 	}
 	role := name + "_runtime"
-	if _, e = owner.Exec(runtimeRoleSQL(role) + `CREATE SCHEMA foreign_data;CREATE TABLE foreign_data.secret(value text);`); e != nil {
+	if _, e = owner.Exec(ctx, runtimeRoleSQL(role)+`CREATE SCHEMA foreign_data;CREATE TABLE foreign_data.secret(value text);`); e != nil {
 		t.Fatal(e)
 	}
-	defer func() { owner.Close(); db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`); db.Exec(`DROP ROLE ` + role) }()
-	runtime, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	defer func() {
+		owner.Close()
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
+	}()
+	runtime, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer runtime.Close()
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if e = repo.CheckRuntime(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if e = (&postgres.Repository{DB: owner}).CheckRuntime(ctx); e == nil {
+	if e = (&postgres.Repository{Pool: owner}).CheckRuntime(ctx); e == nil {
 		t.Fatal("migration identity accepted")
 	}
-	if _, e = runtime.Exec(`SELECT * FROM foreign_data.secret`); e == nil {
+	if _, e = runtime.Exec(ctx, `SELECT * FROM foreign_data.secret`); e == nil {
 		t.Fatal("foreign schema readable")
 	}
 
@@ -177,6 +181,10 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 	if _, e = s.Public(ctx, profile.ID); !errors.Is(e, p.ErrNotFound) {
 		t.Fatal("closed public profile", e)
 	}
+	pending, err := s.ProcessDueClosures(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].State != "processing" || pending[0].Blocker != "authorizations_unavailable" {
+		t.Fatal("retry must retain an unresolved blocker", pending, err)
+	}
 	f.blocked = "content"
 	f.skipped = []string{"reviews"}
 	v, e = s.ProcessClosure(ctx, admin, "process", v.ID)
@@ -208,6 +216,10 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 			t.Fatal(e)
 		}
 	}
+	closedPage, err := s.Public(ctx, profile.ID)
+	if err != nil || closedPage.Nickname != "已注销用户" || closedPage.Bio != "" || closedPage.AvatarVersionID != "" || len(closedPage.Affiliations) != 0 {
+		t.Fatalf("expected a minimal closed page: %+v %v", closedPage, err)
+	}
 	for _, step := range []string{"assets", "sessions", "authorizations", "content"} {
 		if f.effects[step] != 1 {
 			t.Fatalf("duplicate %s: %v", step, f.effects)
@@ -224,7 +236,7 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 		t.Fatal("unrelated account", e)
 	}
 	var nickname, bio, state string
-	if e = owner.QueryRow(`SELECT nickname,bio,account_state FROM profiles.profiles WHERE subject='alice'`).Scan(&nickname, &bio, &state); e != nil || nickname != "" || bio != "" || state != "closed" {
+	if e = owner.QueryRow(ctx, `SELECT nickname,bio,account_state FROM profiles.profiles WHERE subject='alice'`).Scan(&nickname, &bio, &state); e != nil || nickname != "" || bio != "" || state != "closed" {
 		t.Fatal(nickname, bio, state, e)
 	}
 	if e = postgres.Migrate(ctx, owner); e != nil {
@@ -252,17 +264,17 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 	if dsn == "" {
 		t.Fatal("isolated database required")
 	}
-	db, err := sql.Open("pgx", dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	name := fmt.Sprintf("closure_skips_%d", time.Now().UnixNano())
-	if _, err = db.Exec(`CREATE DATABASE ` + name); err != nil {
+	if _, err = db.Exec(ctx, `CREATE DATABASE `+name); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`)
-	owner, err := sql.Open("pgx", dsn+" dbname="+name)
+	defer db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+	owner, err := pgxpool.New(ctx, dsn+" dbname="+name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +282,7 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 	if err = postgres.Migrate(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	repo := &postgres.Repository{DB: owner}
+	repo := &postgres.Repository{Pool: owner}
 	svc, _ := p.New(repo)
 	svc.ClosureAuthority = closureAuthority{}
 	now := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
@@ -326,5 +338,13 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 	}
 	if f.effects["assets"] != 1 || f.effects["authorizations"] != 1 {
 		t.Fatal("repeated completed step", f.effects)
+	}
+}
+
+func TestClosureNameReservation(t *testing.T) {
+	for _, name := range []string{"已注销用户", "已注销用户#1234", "已注销用户０００１", "已注销用户＃ 123"} {
+		if !errors.Is(p.ValidateNickname(name), p.ErrInput) {
+			t.Errorf("accepted %q", name)
+		}
 	}
 }

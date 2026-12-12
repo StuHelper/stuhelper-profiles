@@ -249,5 +249,9 @@ func (s *Service) DecideNicknameReview(ctx context.Context, actor Principal, key
 	if !validIdempotencyKey(key) || !validUUID(reviewID) || (decision != "approve" && decision != "reject") {
 		return NicknameReviewReceipt{}, ErrInput
 	}
-	return repo.DecideNicknameReview(ctx, actor, key, reviewID, decision, s.now())
+	receipt, err := repo.DecideNicknameReview(ctx, actor, key, reviewID, decision, s.now())
+	if err == nil {
+		s.purgePublicCache()
+	}
+	return receipt, err
 }

@@ -2,12 +2,12 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"testing"
 	"time"
@@ -19,16 +19,16 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, e := sql.Open("pgx", dsn)
+	db, e := pgxpool.New(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
 	name := fmt.Sprintf("profiles_retention_%d", time.Now().UnixNano())
-	if _, e = db.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = db.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	owner, e := sql.Open("pgx", dsn+" dbname="+name)
+	owner, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -36,16 +36,20 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 		t.Fatal(e)
 	}
 	role := name + "_runtime"
-	if _, e = owner.Exec(runtimeRoleSQL(role)); e != nil {
+	if _, e = owner.Exec(ctx, runtimeRoleSQL(role)); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { owner.Close(); db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`); db.Exec(`DROP ROLE ` + role) })
-	runtime, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	t.Cleanup(func() {
+		owner.Close()
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
+	})
+	runtime, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { runtime.Close() })
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if e = repo.CheckRuntime(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -55,14 +59,15 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 			"profiles.expire_closure_request(text,text,text,timestamptz)",
 			"profiles.erase_closed_account_requests(text,text)",
 			"profiles.cleanup_expired(timestamptz,integer)",
+			"profiles.prune_delivered_outbox(timestamptz,integer)",
 		} {
-			if _, err := owner.Exec("REVOKE EXECUTE ON FUNCTION " + signature + " FROM " + role); err != nil {
+			if _, err := owner.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+signature+" FROM "+role); err != nil {
 				t.Fatal(err)
 			}
 			if err := repo.CheckRuntime(ctx); !errors.Is(err, p.ErrUnavailable) {
 				t.Errorf("runtime started without %s: %v", signature, err)
 			}
-			if _, err := owner.Exec("GRANT EXECUTE ON FUNCTION " + signature + " TO " + role); err != nil {
+			if _, err := owner.Exec(ctx, "GRANT EXECUTE ON FUNCTION "+signature+" TO "+role); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -77,7 +82,7 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 
 	// Seed closure history through the service with the legacy schema, then
 	// apply the migration to test retention without replacing the DB clock.
-	if _, e = owner.Exec(`DROP TRIGGER IF EXISTS profiles_closures_guard_row ON profiles.closures;
+	if _, e = owner.Exec(ctx, `DROP TRIGGER IF EXISTS profiles_closures_guard_row ON profiles.closures;
 		ALTER TABLE profiles.closures DROP COLUMN IF EXISTS retention_terminal_at`); e != nil {
 		t.Fatal(e)
 	}
@@ -132,12 +137,16 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	// Older schemas lacked updated_at. Cancellation history starts at the
-	// recorded cancellation, including when it happened days after the request.
-	if _, e = owner.Exec("ALTER TABLE profiles.closures ALTER COLUMN updated_at DROP NOT NULL"); e != nil {
+	// Older pre-Goose schemas lacked updated_at. Simulate an un-versioned pre-Goose
+	// database with a NULL updated_at, then verify Goose 00001 backfills it once and
+	// that a second Migrate call is an idempotent no-op.
+	if _, e = owner.Exec(ctx, "ALTER TABLE profiles.closures ALTER COLUMN updated_at DROP NOT NULL"); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = owner.Exec("UPDATE profiles.closures SET updated_at=NULL WHERE id=$1", cCancelled.ID); e != nil {
+	if _, e = owner.Exec(ctx, "UPDATE profiles.closures SET updated_at=NULL WHERE id=$1", cCancelled.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = owner.Exec(ctx, "DROP TABLE profiles.goose_db_version, profiles.schema_migration_checksums"); e != nil {
 		t.Fatal(e)
 	}
 
@@ -165,7 +174,7 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 	}
 	var restored time.Time
 	wantCancelled := closureBoundary.Add(-time.Second)
-	if e = owner.QueryRow("SELECT updated_at FROM profiles.closures WHERE id=$1", cCancelled.ID).Scan(&restored); e != nil || !restored.Equal(wantCancelled) {
+	if e = owner.QueryRow(ctx, "SELECT updated_at FROM profiles.closures WHERE id=$1", cCancelled.ID).Scan(&restored); e != nil || !restored.Equal(wantCancelled) {
 		t.Fatalf("cancelled history timestamp %v, want %v: %v", restored, wantCancelled, e)
 	}
 
@@ -200,17 +209,17 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 	checkEvents := func(id string, want int) {
 		t.Helper()
 		var got int
-		if err := runtime.QueryRow("SELECT count(*) FROM profiles.closure_events WHERE closure_id=$1", id).Scan(&got); err != nil || got != want {
+		if err := runtime.QueryRow(ctx, "SELECT count(*) FROM profiles.closure_events WHERE closure_id=$1", id).Scan(&got); err != nil || got != want {
 			t.Fatalf("closure %s has %d audit events, want %d: %v", id, got, want, err)
 		}
 	}
 	checkEvents(cClosed.ID, 5)
-	restartDB, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	restartDB, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { restartDB.Close() })
-	restarted, e := p.New(&postgres.Repository{DB: restartDB})
+	restarted, e := p.New(&postgres.Repository{Pool: restartDB})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -232,7 +241,7 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 
 	// Verify boundary request, boundary closure, and incomplete closure survived!
 	var reqCount int
-	if e = owner.QueryRow(`SELECT count(*) FROM profiles.requests`).Scan(&reqCount); e != nil || reqCount != 1 {
+	if e = owner.QueryRow(ctx, `SELECT count(*) FROM profiles.requests`).Scan(&reqCount); e != nil || reqCount != 1 {
 		t.Fatalf("expected 1 boundary request retained, got %d (err=%v)", reqCount, e)
 	}
 	if _, e = repo.Closure(ctx, cPending.ID); e != nil {
@@ -246,7 +255,7 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 	}
 	// The Identity provider allocates a distinct owner after the retention period.
 	var markers int
-	if e = owner.QueryRow("SELECT count(*) FROM profiles.profiles WHERE issuer=$1 AND subject=$2", closedUser.Issuer, closedUser.Subject).Scan(&markers); e != nil || markers != 0 {
+	if e = owner.QueryRow(ctx, "SELECT count(*) FROM profiles.profiles WHERE issuer=$1 AND subject=$2", closedUser.Issuer, closedUser.Subject).Scan(&markers); e != nil || markers != 0 {
 		t.Fatal("expired profile marker retained", markers, e)
 	}
 	if e = postgres.Migrate(ctx, owner); e != nil {
@@ -280,12 +289,12 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 			"retention_terminal_at=statement_timestamp()-interval '2 years'",
 			"state='processing'",
 		} {
-			tx, err := runtime.BeginTx(ctx, nil)
+			tx, err := runtime.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = tx.ExecContext(ctx, "UPDATE profiles.closures SET "+mutation+" WHERE id=$1", closure.ID)
-			_ = tx.Rollback()
+			_, err = tx.Exec(ctx, "UPDATE profiles.closures SET "+mutation+" WHERE id=$1", closure.ID)
+			_ = tx.Rollback(ctx)
 			var pgErr *pgconn.PgError
 			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
 				t.Errorf("runtime mutation %q did not get permission denied: %v", mutation, err)
@@ -293,30 +302,30 @@ func TestRetentionCleanupIdempotencyAndCompletedClosures(t *testing.T) {
 		}
 		// The ordinary update time still belongs to the application. It does
 		// not govern how long the database must keep terminal audit history.
-		if _, err := runtime.Exec("UPDATE profiles.closures SET updated_at=$2 WHERE id=$1", closure.ID, now.AddDate(-2, 0, 0)); err != nil {
+		if _, err := runtime.Exec(ctx, "UPDATE profiles.closures SET updated_at=$2 WHERE id=$1", closure.ID, now.AddDate(-2, 0, 0)); err != nil {
 			t.Fatal(err)
 		}
 
 		for _, table := range []string{"requests", "events", "closure_requests", "closure_events", "closures"} {
-			if _, err := runtime.Exec("DELETE FROM profiles." + table + " WHERE false"); err == nil {
+			if _, err := runtime.Exec(ctx, "DELETE FROM profiles."+table+" WHERE false"); err == nil {
 				t.Fatalf("runtime may directly delete profiles.%s", table)
 			}
 		}
 		future := now.AddDate(10, 0, 0)
-		if _, err := runtime.Exec("SELECT profiles.erase_closed_account_requests($1,$2)", issuer, person.Subject); err == nil {
+		if _, err := runtime.Exec(ctx, "SELECT profiles.erase_closed_account_requests($1,$2)", issuer, person.Subject); err == nil {
 			t.Fatal("runtime erased an active account's receipts")
 		}
-		if _, err := runtime.Exec("SELECT profiles.expire_profile_request($1,$2,$3,$4)", issuer, person.Subject, "restricted-profile", future); err != nil {
+		if _, err := runtime.Exec(ctx, "SELECT profiles.expire_profile_request($1,$2,$3,$4)", issuer, person.Subject, "restricted-profile", future); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runtime.Exec("SELECT profiles.expire_closure_request($1,$2,$3,$4)", issuer, person.Subject, "restricted-closure", future); err != nil {
+		if _, err := runtime.Exec(ctx, "SELECT profiles.expire_closure_request($1,$2,$3,$4)", issuer, person.Subject, "restricted-closure", future); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.CleanupExpired(ctx, future, 100); err != nil {
 			t.Fatal(err)
 		}
 		var requests, closureRequests, closureEvents int
-		if err := runtime.QueryRow(`SELECT
+		if err := runtime.QueryRow(ctx, `SELECT
 		 (SELECT count(*) FROM profiles.requests WHERE issuer=$1 AND subject=$2),
 		 (SELECT count(*) FROM profiles.closure_requests WHERE actor_issuer=$1 AND actor_subject=$2),
 		 (SELECT count(*) FROM profiles.closure_events WHERE closure_id=$3)`, issuer, person.Subject, closure.ID).Scan(&requests, &closureRequests, &closureEvents); err != nil {

@@ -2,24 +2,27 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
-	p "github.com/StuHelper/stuhelper-profiles"
 	"strings"
 	"time"
+
+	sq "github.com/Masterminds/squirrel"
+	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+
 func (r *Repository) lookupClosureCursor(ctx context.Context, after string) (time.Time, error) {
-	var createdAt time.Time
-	e := r.DB.QueryRowContext(ctx, `SELECT created_at FROM profiles.closures WHERE id=$1`, after).Scan(&createdAt)
-	if errors.Is(e, sql.ErrNoRows) {
+	createdAt, err := db.New(r.Pool).GetClosureCreatedAtByID(ctx, after)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, p.ErrInput
 	}
-	if e != nil {
+	if err != nil {
 		return time.Time{}, p.ErrUnavailable
 	}
-	return createdAt, nil
+	return createdAt.Time.UTC(), nil
 }
 
 func (r *Repository) QueryClosures(ctx context.Context, filter p.ClosureFilter, now time.Time) (p.ClosurePage, error) {
@@ -38,36 +41,29 @@ func (r *Repository) QueryClosures(ctx context.Context, filter p.ClosureFilter, 
 	target := filter.Limit + 1
 	items := make([]p.Closure, 0, target)
 	for len(items) < target {
-		conds := []string{}
-		args := []any{}
-		nextArg := func(v any) string {
-			args = append(args, v)
-			return fmt.Sprintf("$%d", len(args))
-		}
+		batchSize := target - len(items)
+		sb := psql.Select("created_at", "id", "issuer", "subject", "result").
+			From("profiles.closures")
 		if hasCursor {
-			pAt := nextArg(cursorAt)
-			pID := nextArg(cursorID)
-			conds = append(conds, fmt.Sprintf("(created_at,id)>(%s,%s)", pAt, pID))
+			sb = sb.Where(sq.Expr("(created_at, id) > (?, ?)", cursorAt, cursorID))
 		}
 		if filter.State != "" {
-			conds = append(conds, fmt.Sprintf("state=%s", nextArg(filter.State)))
+			sb = sb.Where(sq.Eq{"state": filter.State})
 		}
 		if filter.Blocker != "" {
-			conds = append(conds, fmt.Sprintf("COALESCE(result->>'blocker','')=%s", nextArg(filter.Blocker)))
+			sb = sb.Where(sq.Expr("COALESCE(result->>'blocker', '') = ?", filter.Blocker))
 		}
 		if filter.Actionable {
 			// Include 1ms slack on PostgreSQL microsecond created_at, then verify exact CoolingEndsAt in Go.
 			cutoff := now.Add(-7*24*time.Hour + time.Millisecond)
-			conds = append(conds, fmt.Sprintf("(state IN('awaiting_assets','processing') OR (state='cooling' AND created_at<=%s))", nextArg(cutoff)))
+			sb = sb.Where(sq.Expr("(state IN ('awaiting_assets','processing') OR (state = 'cooling' AND created_at <= ?))", cutoff))
 		}
-		batchSize := target - len(items)
-		query := `SELECT created_at,id,issuer,subject,result FROM profiles.closures`
-		if len(conds) > 0 {
-			query += ` WHERE ` + strings.Join(conds, ` AND `)
+		query, args, err := sb.OrderBy("created_at ASC", "id ASC").Limit(uint64(batchSize)).ToSql()
+		if err != nil {
+			return p.ClosurePage{}, p.ErrUnavailable
 		}
-		query += fmt.Sprintf(` ORDER BY created_at ASC,id ASC LIMIT %s`, nextArg(batchSize))
 
-		rows, err := r.DB.QueryContext(ctx, query, args...)
+		rows, err := r.Pool.Query(ctx, query, args...)
 		if err != nil {
 			return p.ClosurePage{}, p.ErrUnavailable
 		}
@@ -85,7 +81,7 @@ func (r *Repository) QueryClosures(ctx context.Context, filter p.ClosureFilter, 
 			v, err = decodeClosureRow(v.Owner, raw)
 			if err != nil {
 				rows.Close()
-				return p.ClosurePage{}, err
+				return p.ClosurePage{}, p.ErrUnavailable
 			}
 			cursorAt = rowAt
 			cursorID = rowID
@@ -122,27 +118,29 @@ func parseStoredClosureAction(stored string) (action, blocker string) {
 }
 
 func (r *Repository) QueryClosureEvents(ctx context.Context, closureID string, hasCursor bool, cursorAt time.Time, cursorID int64, limit int) (p.ClosureEventPage, error) {
-	conds := []string{}
-	args := []any{}
-	nextArg := func(v any) string {
-		args = append(args, v)
-		return fmt.Sprintf("$%d", len(args))
-	}
+	sb := psql.Select(
+		"e.id",
+		"e.closure_id",
+		"COALESCE(c.result->>'profile_id', '')",
+		"e.action",
+		"e.actor_issuer",
+		"e.actor_subject",
+		"e.created_at",
+	).
+		From("profiles.closure_events e").
+		LeftJoin("profiles.closures c ON c.id = e.closure_id")
 	if closureID != "" {
-		conds = append(conds, fmt.Sprintf("e.closure_id=%s", nextArg(closureID)))
+		sb = sb.Where(sq.Eq{"e.closure_id": closureID})
 	}
 	if hasCursor {
-		pAt := nextArg(cursorAt)
-		pID := nextArg(cursorID)
-		conds = append(conds, fmt.Sprintf("(e.created_at,e.id)<(%s,%s)", pAt, pID))
+		sb = sb.Where(sq.Expr("(e.created_at, e.id) < (?, ?)", cursorAt, cursorID))
 	}
-	query := `SELECT e.id,e.closure_id,COALESCE(c.result->>'profile_id',''),e.action,e.actor_issuer,e.actor_subject,e.created_at FROM profiles.closure_events e LEFT JOIN profiles.closures c ON c.id=e.closure_id`
-	if len(conds) > 0 {
-		query += ` WHERE ` + strings.Join(conds, ` AND `)
+	query, args, err := sb.OrderBy("e.created_at DESC", "e.id DESC").Limit(uint64(limit + 1)).ToSql()
+	if err != nil {
+		return p.ClosureEventPage{}, p.ErrUnavailable
 	}
-	query += fmt.Sprintf(` ORDER BY e.created_at DESC,e.id DESC LIMIT %s`, nextArg(limit+1))
 
-	rows, err := r.DB.QueryContext(ctx, query, args...)
+	rows, err := r.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return p.ClosureEventPage{}, p.ErrUnavailable
 	}
@@ -172,8 +170,9 @@ func (r *Repository) QueryClosureEvents(ctx context.Context, closureID string, h
 
 // ClosureAlerts returns only the presence of unresolved, due blockers.
 func (r *Repository) ClosureAlerts(ctx context.Context) (assets, dependencies bool, err error) {
-	err = r.DB.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM profiles.closures WHERE state IN ('processing','awaiting_assets') AND result->>'blocker'='assets_pending'),
- EXISTS(SELECT 1 FROM profiles.closures WHERE state IN ('processing','awaiting_assets') AND coalesce(result->>'blocker','') NOT IN ('','assets_pending','background_processing'))`).Scan(&assets, &dependencies)
-	return
+	row, err := db.New(r.Pool).ClosureAlerts(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	return row.Assets, row.Dependencies, nil
 }

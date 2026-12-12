@@ -2,11 +2,11 @@ package profiles_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"slices"
 	"testing"
@@ -32,16 +32,16 @@ func TestClosureAssetsPendingReasonsAndDueClosuresScan(t *testing.T) {
 		t.Fatal("isolated database required")
 	}
 	ctx := context.Background()
-	db, e := sql.Open("pgx", dsn)
+	db, e := pgxpool.New(ctx, dsn)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
 	name := fmt.Sprintf("closure_due_%d", time.Now().UnixNano())
-	if _, e = db.Exec(`CREATE DATABASE ` + name); e != nil {
+	if _, e = db.Exec(ctx, `CREATE DATABASE `+name); e != nil {
 		t.Fatal(e)
 	}
-	owner, e := sql.Open("pgx", dsn+" dbname="+name)
+	owner, e := pgxpool.New(ctx, dsn+" dbname="+name)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -49,16 +49,20 @@ func TestClosureAssetsPendingReasonsAndDueClosuresScan(t *testing.T) {
 		t.Fatal(e)
 	}
 	role := name + "_runtime"
-	if _, e = owner.Exec(runtimeRoleSQL(role)); e != nil {
+	if _, e = owner.Exec(ctx, runtimeRoleSQL(role)); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { owner.Close(); db.Exec(`DROP DATABASE ` + name + ` WITH(FORCE)`); db.Exec(`DROP ROLE ` + role) })
-	runtime, e := sql.Open("pgx", dsn+" dbname="+name+" user="+role)
+	t.Cleanup(func() {
+		owner.Close()
+		db.Exec(ctx, `DROP DATABASE `+name+` WITH(FORCE)`)
+		db.Exec(ctx, `DROP ROLE `+role)
+	})
+	runtime, e := pgxpool.New(ctx, dsn+" dbname="+name+" user="+role)
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { runtime.Close() })
-	repo := &postgres.Repository{DB: runtime}
+	repo := &postgres.Repository{Pool: runtime}
 	if e = repo.CheckRuntime(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -245,7 +249,7 @@ func TestProcessDueClosuresAtDeadlineResumesAfterRestartAndLeavesBlockedCasesFor
 	}
 
 	fx.cancel = nil
-	restarted, err := p.New(&postgres.Repository{DB: repo.DB})
+	restarted, err := p.New(&postgres.Repository{Pool: repo.Pool})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +307,7 @@ func TestDueClosureWorkerContinuesPastInvalidRecords(t *testing.T) {
 		}
 		if subject == "healthy" {
 			healthy = item
-		} else if _, err := repo.DB.ExecContext(ctx, `UPDATE profiles.closures SET result='{}' WHERE id=$1`, item.ID); err != nil {
+		} else if _, err := repo.Pool.Exec(ctx, `UPDATE profiles.closures SET result='{}' WHERE id=$1`, item.ID); err != nil {
 			t.Fatal(err)
 		}
 		now = now.Add(time.Hour)
@@ -365,7 +369,7 @@ func TestProcessDueClosuresResumesBackgroundBatchAfterRestart(t *testing.T) {
 		t.Fatalf("first batch did not persist the expected step: %+v, err=%v", progress, err)
 	}
 
-	restarted, err := p.New(&postgres.Repository{DB: repo.DB})
+	restarted, err := p.New(&postgres.Repository{Pool: repo.Pool})
 	if err != nil {
 		t.Fatal(err)
 	}

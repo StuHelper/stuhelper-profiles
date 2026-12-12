@@ -2,43 +2,30 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	p "github.com/StuHelper/stuhelper-profiles"
 	"slices"
 	"time"
+
+	p "github.com/StuHelper/stuhelper-profiles"
+	"github.com/StuHelper/stuhelper-profiles/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
-const closureSchema = `
-CREATE TABLE IF NOT EXISTS profiles.closures(id text PRIMARY KEY,issuer text NOT NULL,subject text NOT NULL,state text NOT NULL CHECK(state IN('cooling','cancelled','awaiting_assets','processing','closed')),result jsonb NOT NULL,created_at timestamptz NOT NULL);
-ALTER TABLE profiles.closures ADD COLUMN IF NOT EXISTS processing_until timestamptz;
-ALTER TABLE profiles.closures ADD COLUMN IF NOT EXISTS processing_lease_id text;
-CREATE UNIQUE INDEX IF NOT EXISTS profiles_active_closure ON profiles.closures(issuer,subject) WHERE state<>'cancelled';
-CREATE INDEX IF NOT EXISTS profiles_closures_owner_created_idx ON profiles.closures(issuer,subject,created_at DESC,id DESC);
-CREATE INDEX IF NOT EXISTS profiles_closures_created_id_idx ON profiles.closures(created_at ASC,id ASC);
-CREATE INDEX IF NOT EXISTS profiles_closures_state_created_id_idx ON profiles.closures(state,created_at ASC,id ASC);
-CREATE INDEX IF NOT EXISTS profiles_closures_due_idx ON profiles.closures(created_at ASC,id ASC) WHERE state IN('cooling','awaiting_assets','processing');
-CREATE INDEX IF NOT EXISTS profiles_closures_background_runnable_idx ON profiles.closures(created_at,id)
- WHERE state IN('cooling','awaiting_assets','processing') AND COALESCE(result->>'blocker','') IN ('','background_processing');
-CREATE TABLE IF NOT EXISTS profiles.closure_requests(actor_issuer text NOT NULL,actor_subject text NOT NULL,key text NOT NULL,action text NOT NULL,target text NOT NULL,result jsonb NOT NULL,PRIMARY KEY(actor_issuer,actor_subject,key));
-CREATE TABLE IF NOT EXISTS profiles.closure_events(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,closure_id text NOT NULL,action text NOT NULL,actor_issuer text NOT NULL,actor_subject text NOT NULL,created_at timestamptz NOT NULL);
-CREATE INDEX IF NOT EXISTS profiles_closure_events_closure_idx ON profiles.closure_events(closure_id,id);
-CREATE INDEX IF NOT EXISTS profiles_closure_events_created_id_idx ON profiles.closure_events(created_at DESC,id DESC);
-CREATE INDEX IF NOT EXISTS profiles_closure_events_closure_id_idx ON profiles.closure_events(closure_id,created_at DESC,id DESC);
-`
-
 func (r *Repository) AccountState(ctx context.Context, who p.Principal) (string, error) {
-	var state string
-	e := r.avatarDB(ctx).QueryRowContext(ctx, `SELECT account_state FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject).Scan(&state)
-	if errors.Is(e, sql.ErrNoRows) {
+	state, err := db.New(r.avatarDB(ctx)).GetAccountState(ctx, db.GetAccountStateParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return "", p.ErrNotFound
 	}
-	if e != nil {
+	if err != nil {
 		return "", p.ErrUnavailable
 	}
 	return state, nil
 }
+
 func decodeClosureRow(owner p.Principal, raw []byte) (p.ClosureRecord, error) {
 	v := p.ClosureRecord{Owner: owner}
 	if json.Unmarshal(raw, &v.Closure) != nil || !p.ValidClosureProgress(v.Closure) {
@@ -46,28 +33,35 @@ func decodeClosureRow(owner p.Principal, raw []byte) (p.ClosureRecord, error) {
 	}
 	return v, nil
 }
-func closureScan(row scanner) (p.ClosureRecord, error) {
-	var owner p.Principal
-	var raw []byte
-	e := row.Scan(&owner.Issuer, &owner.Subject, &raw)
-	if errors.Is(e, sql.ErrNoRows) {
+
+func (r *Repository) Closure(ctx context.Context, id string) (p.ClosureRecord, error) {
+	row, err := db.New(r.Pool).GetClosureByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return p.ClosureRecord{}, p.ErrNotFound
 	}
-	if e != nil {
+	if err != nil {
 		return p.ClosureRecord{}, p.ErrUnavailable
 	}
-	return decodeClosureRow(owner, raw)
-}
-func (r *Repository) Closure(ctx context.Context, id string) (p.ClosureRecord, error) {
-	record, err := closureScan(r.DB.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE id=$1`, id))
+	record, err := decodeClosureRow(p.Principal{Issuer: row.Issuer, Subject: row.Subject}, row.Result)
 	if err == nil && record.Closure.ID != id {
 		return p.ClosureRecord{}, p.ErrUnavailable
 	}
 	return record, err
 }
+
 func (r *Repository) CurrentClosure(ctx context.Context, who p.Principal) (p.Closure, error) {
-	v, e := closureScan(r.DB.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE issuer=$1 AND subject=$2 ORDER BY created_at DESC,id DESC LIMIT 1`, who.Issuer, who.Subject))
-	return v.Closure, e
+	row, err := db.New(r.Pool).GetLatestClosureByOwner(ctx, db.GetLatestClosureByOwnerParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.Closure{}, p.ErrNotFound
+	}
+	if err != nil {
+		return p.Closure{}, p.ErrUnavailable
+	}
+	v, err := decodeClosureRow(p.Principal{Issuer: row.Issuer, Subject: row.Subject}, row.Result)
+	return v.Closure, err
 }
 
 // AcquireClosureStep returns a lease token or the current record when a peer owns the lease.
@@ -76,29 +70,96 @@ func (r *Repository) AcquireClosureStep(ctx context.Context, id string, ttl time
 	if ms < 1 {
 		ms = 1
 	}
-	var owner p.Principal
-	var raw []byte
-	var token string
-	err := r.DB.QueryRowContext(ctx, `UPDATE profiles.closures
- SET processing_until=clock_timestamp()+($2*interval '1 millisecond'),processing_lease_id=gen_random_uuid()::text
- WHERE id=$1 AND state IN('awaiting_assets','processing') AND (processing_until IS NULL OR processing_until<=clock_timestamp())
- RETURNING issuer,subject,result,processing_lease_id`, id, ms).Scan(&owner.Issuer, &owner.Subject, &raw, &token)
-	if errors.Is(err, sql.ErrNoRows) {
+	row, err := db.New(r.Pool).AcquireClosureStep(ctx, db.AcquireClosureStepParams{
+		ID:      id,
+		Column2: ms,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		rec, err := r.Closure(ctx, id)
 		return rec, "", err
 	}
 	if err != nil {
 		return p.ClosureRecord{}, "", p.ErrUnavailable
 	}
-	rec, err := decodeClosureRow(owner, raw)
-	return rec, token, err
+	rec, err := decodeClosureRow(p.Principal{Issuer: row.Issuer, Subject: row.Subject}, row.Result)
+	return rec, row.ProcessingLeaseID, err
 }
 
 func (r *Repository) ReleaseClosureStep(ctx context.Context, id, lease string) error {
-	if _, err := r.DB.ExecContext(ctx, `UPDATE profiles.closures SET processing_until=NULL,processing_lease_id=NULL WHERE id=$1 AND processing_lease_id=$2`, id, lease); err != nil {
+	if err := db.New(r.Pool).ReleaseClosureStep(ctx, db.ReleaseClosureStepParams{
+		ID:                id,
+		ProcessingLeaseID: pgText(lease),
+	}); err != nil {
 		return p.ErrUnavailable
 	}
 	return nil
+}
+
+func (r *Repository) LookupClosureRequest(ctx context.Context, actor p.Principal, key, action, id string, now time.Time) (p.Closure, bool, error) {
+	var out p.Closure
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
+		return out, false, p.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
+	lockKey, _ := json.Marshal(actor)
+	if err = q.LockClosureActor(ctx, string(lockKey)); err != nil {
+		return out, false, p.ErrUnavailable
+	}
+	if err = q.ExpireClosureRequest(ctx, db.ExpireClosureRequestParams{
+		OwnerIssuer:  actor.Issuer,
+		OwnerSubject: actor.Subject,
+		RequestKey:   key,
+		RequestedAt:  pgTime(now),
+	}); err != nil {
+		return out, false, p.ErrUnavailable
+	}
+	reqRow, err := q.GetClosureRequest(ctx, db.GetClosureRequestParams{
+		ActorIssuer:  actor.Issuer,
+		ActorSubject: actor.Subject,
+		Key:          key,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, false, nil
+	}
+	if err != nil {
+		return out, false, p.ErrUnavailable
+	}
+	if reqRow.Action != action || reqRow.Target != id {
+		return out, true, p.ErrConflict
+	}
+	if json.Unmarshal(reqRow.Result, &out) != nil {
+		return out, true, p.ErrUnavailable
+	}
+	cRow, err := q.GetClosureByID(ctx, out.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, true, p.ErrNotFound
+	}
+	if err != nil {
+		return out, true, p.ErrUnavailable
+	}
+	v, err := decodeClosureRow(p.Principal{Issuer: cRow.Issuer, Subject: cRow.Subject}, cRow.Result)
+	if err != nil {
+		return out, true, err
+	}
+	if action != "approve" {
+		state, err := q.GetAccountState(ctx, db.GetAccountStateParams{
+			Issuer:  v.Owner.Issuer,
+			Subject: v.Owner.Subject,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, true, p.ErrNotFound
+		}
+		if err != nil {
+			return out, true, p.ErrUnavailable
+		}
+		if state != "active" {
+			return out, true, p.ErrClosed
+		}
+	}
+	return v.Closure, true, nil
 }
 
 func (r *Repository) ChangeClosure(ctx context.Context, actor p.Principal, key, action, id string, now time.Time) (p.Closure, error) {
@@ -111,38 +172,58 @@ func (r *Repository) ChangeCooling(ctx context.Context, actor p.Principal, key, 
 
 func (r *Repository) changeClosure(ctx context.Context, actor p.Principal, key, action, id string, now time.Time, cooling bool) (p.Closure, error) {
 	var out p.Closure
-	tx, e := r.DB.BeginTx(ctx, nil)
-	if e != nil {
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
 		return out, p.ErrUnavailable
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
 	// Serialize each actor's key namespace, independently of the target account.
 	lockKey, _ := json.Marshal(actor)
-	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,734125))`, string(lockKey)); e != nil {
+	if err = q.LockClosureActor(ctx, string(lockKey)); err != nil {
 		return out, p.ErrUnavailable
 	}
-	if _, e = tx.ExecContext(ctx, `SELECT profiles.expire_closure_request($1,$2,$3,$4)`, actor.Issuer, actor.Subject, key, now); e != nil {
+	if err = q.ExpireClosureRequest(ctx, db.ExpireClosureRequestParams{
+		OwnerIssuer:  actor.Issuer,
+		OwnerSubject: actor.Subject,
+		RequestKey:   key,
+		RequestedAt:  pgTime(now),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
-	var savedAction, target string
-	var raw []byte
-	e = tx.QueryRowContext(ctx, `SELECT action,target,result FROM profiles.closure_requests WHERE actor_issuer=$1 AND actor_subject=$2 AND key=$3`, actor.Issuer, actor.Subject, key).Scan(&savedAction, &target, &raw)
-	if e == nil {
-		if savedAction != action || target != id {
+	reqRow, err := q.GetClosureRequest(ctx, db.GetClosureRequestParams{
+		ActorIssuer:  actor.Issuer,
+		ActorSubject: actor.Subject,
+		Key:          key,
+	})
+	if err == nil {
+		if reqRow.Action != action || reqRow.Target != id {
 			return out, p.ErrConflict
 		}
-		if json.Unmarshal(raw, &out) != nil {
+		if json.Unmarshal(reqRow.Result, &out) != nil {
 			return out, p.ErrUnavailable
 		}
-		v, e := closureScan(tx.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE id=$1`, out.ID))
-		if e != nil {
-			return out, e
+		cRow, err := q.GetClosureByID(ctx, out.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, p.ErrNotFound
+		}
+		if err != nil {
+			return out, p.ErrUnavailable
+		}
+		v, err := decodeClosureRow(p.Principal{Issuer: cRow.Issuer, Subject: cRow.Subject}, cRow.Result)
+		if err != nil {
+			return out, err
 		}
 		if action != "approve" {
-			var state string
-			if e = tx.QueryRowContext(ctx, `SELECT account_state FROM profiles.profiles WHERE issuer=$1 AND subject=$2`, v.Owner.Issuer, v.Owner.Subject).Scan(&state); errors.Is(e, sql.ErrNoRows) {
+			state, err := q.GetAccountState(ctx, db.GetAccountStateParams{
+				Issuer:  v.Owner.Issuer,
+				Subject: v.Owner.Subject,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
 				return out, p.ErrNotFound
-			} else if e != nil {
+			}
+			if err != nil {
 				return out, p.ErrUnavailable
 			}
 			if state != "active" {
@@ -151,62 +232,84 @@ func (r *Repository) changeClosure(ctx context.Context, actor p.Principal, key, 
 		}
 		return v.Closure, nil
 	}
-	if !errors.Is(e, sql.ErrNoRows) {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return out, p.ErrUnavailable
 	}
 	var who p.Principal
 	if action == "request" {
 		who = actor
 	} else {
-		if e = tx.QueryRowContext(ctx, `SELECT issuer,subject FROM profiles.closures WHERE id=$1`, id).Scan(&who.Issuer, &who.Subject); errors.Is(e, sql.ErrNoRows) {
+		ownerRow, err := q.GetClosureOwnerByID(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return out, p.ErrNotFound
-		} else if e != nil {
+		}
+		if err != nil {
 			return out, p.ErrUnavailable
 		}
+		who = p.Principal{Issuer: ownerRow.Issuer, Subject: ownerRow.Subject}
 		if action == "cancel" && who != actor {
 			return out, p.ErrNotFound
 		}
 	}
-	var state, profileID string
-	e = tx.QueryRowContext(ctx, `SELECT account_state,public_id FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject).Scan(&state, &profileID)
-	if errors.Is(e, sql.ErrNoRows) {
+	acctRow, err := q.GetAccountStateAndPublicIDForUpdate(ctx, db.GetAccountStateAndPublicIDForUpdateParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return out, p.ErrNotFound
 	}
-	if e != nil {
+	if err != nil {
 		return out, p.ErrUnavailable
 	}
 	eventAction := action
 	updateClosure := true
 	if action == "request" {
-		if state != "active" {
+		if acctRow.AccountState != "active" {
 			return out, p.ErrClosed
 		}
-		var exists bool
-		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM profiles.closures WHERE issuer=$1 AND subject=$2 AND state<>'cancelled')`, who.Issuer, who.Subject).Scan(&exists); e != nil {
+		exists, err := q.ActiveClosureExists(ctx, db.ActiveClosureExistsParams{
+			Issuer:  who.Issuer,
+			Subject: who.Subject,
+		})
+		if err != nil {
 			return out, p.ErrUnavailable
 		}
 		if exists {
 			return out, p.ErrConflict
 		}
 		if cooling {
-			e = tx.QueryRowContext(ctx, `DELETE FROM profiles.cooling_intents WHERE issuer=$1 AND subject=$2 AND request_key=$3 AND NOT cancelled RETURNING closure_id`, actor.Issuer, actor.Subject, key).Scan(&out.ID)
+			out.ID, err = q.ConsumeCoolingIntent(ctx, db.ConsumeCoolingIntentParams{
+				Issuer:     actor.Issuer,
+				Subject:    actor.Subject,
+				RequestKey: key,
+			})
 		} else {
-			e = tx.QueryRowContext(ctx, `SELECT gen_random_uuid()::text`).Scan(&out.ID)
+			if coolErr := p.ClosureCoolingErrorFor(ctx); coolErr != nil {
+				return out, coolErr
+			}
+			out.ID, err = q.NewRandomUUID(ctx)
 		}
-		if e != nil {
+		if err != nil {
 			return out, p.ErrUnavailable
 		}
-		out.ProfileID = profileID
+		out.ProfileID = acctRow.PublicID
 		out.State = "cooling"
 		out.Revision = 1
 		out.RequestedAt = now
-		out.CoolingEndsAt = now.Add(7 * 24 * time.Hour)
+		out.CoolingEndsAt = now.Add(p.ClosureCoolingDurationFor(ctx))
 		out.CompletedSteps = []string{}
 		out.PointsPolicy = p.PointsPolicy
 	} else {
-		record, e := closureScan(tx.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE id=$1 FOR UPDATE`, id))
-		if e != nil {
-			return out, e
+		cRow, err := q.GetClosureByIDForUpdate(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, p.ErrNotFound
+		}
+		if err != nil {
+			return out, p.ErrUnavailable
+		}
+		record, err := decodeClosureRow(p.Principal{Issuer: cRow.Issuer, Subject: cRow.Subject}, cRow.Result)
+		if err != nil {
+			return out, err
 		}
 		if record.Closure.ID != id {
 			return out, p.ErrUnavailable
@@ -224,11 +327,19 @@ func (r *Repository) changeClosure(ctx context.Context, actor p.Principal, key, 
 				return out, p.ErrConflict
 			}
 			if out.State == "closed" {
-				raw, _ = json.Marshal(out)
-				if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.closure_requests(actor_issuer,actor_subject,key,action,target,result,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, actor.Issuer, actor.Subject, key, action, id, raw, now); e != nil {
+				raw, _ := json.Marshal(out)
+				if err = q.InsertClosureRequest(ctx, db.InsertClosureRequestParams{
+					ActorIssuer:  actor.Issuer,
+					ActorSubject: actor.Subject,
+					Key:          key,
+					Action:       action,
+					Target:       id,
+					Result:       raw,
+					CreatedAt:    pgTime(now),
+				}); err != nil {
 					return out, p.ErrUnavailable
 				}
-				if e = tx.Commit(); e != nil {
+				if err = tx.Commit(ctx); err != nil {
 					return out, p.ErrUnavailable
 				}
 				return out, nil
@@ -244,27 +355,58 @@ func (r *Repository) changeClosure(ctx context.Context, actor p.Principal, key, 
 			return out, p.ErrInput
 		}
 	}
-	raw, _ = json.Marshal(out)
+	raw, _ := json.Marshal(out)
 	if action == "request" {
-		_, e = tx.ExecContext(ctx, `INSERT INTO profiles.closures(id,issuer,subject,state,result,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$6)`, out.ID, who.Issuer, who.Subject, out.State, raw, now)
+		err = q.InsertClosure(ctx, db.InsertClosureParams{
+			ID:        out.ID,
+			Issuer:    who.Issuer,
+			Subject:   who.Subject,
+			State:     out.State,
+			Result:    raw,
+			CreatedAt: pgTime(now),
+		})
 	} else if updateClosure {
-		_, e = tx.ExecContext(ctx, `UPDATE profiles.closures SET state=$2,result=$3,updated_at=$4 WHERE id=$1`, id, out.State, raw, now)
+		err = q.UpdateClosureState(ctx, db.UpdateClosureStateParams{
+			ID:        id,
+			State:     out.State,
+			Result:    raw,
+			UpdatedAt: pgTime(now),
+		})
 	}
-	if e != nil {
+	if err != nil {
 		return out, p.ErrUnavailable
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.closure_requests(actor_issuer,actor_subject,key,action,target,result,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, actor.Issuer, actor.Subject, key, action, id, raw, now); e != nil {
+	if err = q.InsertClosureRequest(ctx, db.InsertClosureRequestParams{
+		ActorIssuer:  actor.Issuer,
+		ActorSubject: actor.Subject,
+		Key:          key,
+		Action:       action,
+		Target:       id,
+		Result:       raw,
+		CreatedAt:    pgTime(now),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
 	if cooling && action == "cancel" {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.cooling_intents(closure_id,issuer,subject,request_key,cancelled) VALUES($1,$2,$3,$4,true)`, out.ID, actor.Issuer, actor.Subject, key); e != nil {
+		if err = q.InsertCancelledCoolingIntent(ctx, db.InsertCancelledCoolingIntentParams{
+			ClosureID:  out.ID,
+			Issuer:     actor.Issuer,
+			Subject:    actor.Subject,
+			RequestKey: key,
+		}); err != nil {
 			return out, p.ErrUnavailable
 		}
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.closure_events(closure_id,action,actor_issuer,actor_subject,created_at) VALUES($1,$2,$3,$4,$5)`, out.ID, eventAction, actor.Issuer, actor.Subject, now); e != nil {
+	if err = q.InsertClosureEvent(ctx, db.InsertClosureEventParams{
+		ClosureID:    out.ID,
+		Action:       eventAction,
+		ActorIssuer:  actor.Issuer,
+		ActorSubject: actor.Subject,
+		CreatedAt:    pgTime(now),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
-	if e = tx.Commit(); e != nil {
+	if err = tx.Commit(ctx); err != nil {
 		return out, p.ErrUnavailable
 	}
 	return out, nil
@@ -293,40 +435,55 @@ func (r *Repository) advanceClosure(ctx context.Context, actor p.Principal, id, 
 	if actor.Issuer == "" || actor.Subject == "" {
 		actor = p.Principal{Issuer: "urn:stuhelper:profiles-service", Subject: "closure"}
 	}
-	tx, e := r.DB.BeginTx(ctx, nil)
-	if e != nil {
+	tx, err := r.Pool.Begin(ctx)
+	if err != nil {
 		return p.Closure{}, p.ErrUnavailable
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := db.New(tx)
 	// Same lock order as application mutations: account row, then closure row.
-	var who p.Principal
-	if e = tx.QueryRowContext(ctx, `SELECT issuer,subject FROM profiles.closures WHERE id=$1`, id).Scan(&who.Issuer, &who.Subject); errors.Is(e, sql.ErrNoRows) {
+	ownerRow, err := q.GetClosureOwnerByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return p.Closure{}, p.ErrNotFound
-	} else if e != nil {
+	}
+	if err != nil {
 		return p.Closure{}, p.ErrUnavailable
 	}
-	if _, e = tx.ExecContext(ctx, `SELECT 1 FROM profiles.profiles WHERE issuer=$1 AND subject=$2 FOR UPDATE`, who.Issuer, who.Subject); e != nil {
+	who := p.Principal{Issuer: ownerRow.Issuer, Subject: ownerRow.Subject}
+	if err = q.LockProfileRow(ctx, db.LockProfileRowParams{
+		Issuer:  who.Issuer,
+		Subject: who.Subject,
+	}); err != nil {
 		return p.Closure{}, p.ErrUnavailable
 	}
-	record, e := closureScan(tx.QueryRowContext(ctx, `SELECT issuer,subject,result FROM profiles.closures WHERE id=$1 FOR UPDATE`, id))
-	if e != nil {
-		return p.Closure{}, e
+	cRow, err := q.GetClosureByIDForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p.Closure{}, p.ErrNotFound
+	}
+	if err != nil {
+		return p.Closure{}, p.ErrUnavailable
+	}
+	record, err := decodeClosureRow(p.Principal{Issuer: cRow.Issuer, Subject: cRow.Subject}, cRow.Result)
+	if err != nil {
+		return p.Closure{}, err
 	}
 	out := record.Closure
-	var authorized bool
-	if e := tx.QueryRowContext(ctx, `SELECT CASE WHEN $2='' THEN processing_until IS NULL OR processing_until<=clock_timestamp()
- ELSE COALESCE(processing_lease_id=$2 AND processing_until>clock_timestamp(),false) END
- FROM profiles.closures WHERE id=$1`, id, lease).Scan(&authorized); e != nil {
+	authorized, err := q.CheckClosureLeaseAuthorized(ctx, db.CheckClosureLeaseAuthorizedParams{
+		ID:      id,
+		Column2: lease,
+	})
+	if err != nil {
 		return out, p.ErrUnavailable
 	}
 	if !authorized {
 		return out, p.ErrConflict
 	}
 	if len(out.CompletedSteps) != step || out.State == "closed" {
-		if _, e = tx.ExecContext(ctx, `UPDATE profiles.closures SET processing_until=NULL,processing_lease_id=NULL WHERE id=$1`, id); e != nil {
+		if err = q.ClearClosureLease(ctx, id); err != nil {
 			return out, p.ErrUnavailable
 		}
-		if e = tx.Commit(); e != nil {
+		if err = tx.Commit(ctx); err != nil {
 			return out, p.ErrUnavailable
 		}
 		return out, nil
@@ -365,6 +522,8 @@ func (r *Repository) advanceClosure(ctx context.Context, actor p.Principal, id, 
 		out.PendingReasons = nil
 	}
 	out.Revision++
+	var closedPublicID string
+	var closedRev int64
 	if blocker == "" {
 		out.CompletedSteps = append(out.CompletedSteps, steps[step])
 		out.State = "processing"
@@ -373,37 +532,81 @@ func (r *Repository) advanceClosure(ctx context.Context, actor p.Principal, id, 
 			out.CompletedAt = &now
 			visibility, _ := json.Marshal(p.DefaultVisibility())
 			consent, _ := json.Marshal(p.GroupCardConsent{})
-			var rev int64
-			if e = tx.QueryRowContext(ctx, `UPDATE profiles.profiles SET account_state='closed',closed_account_at=$5,nickname='',bio='',avatar_version_id=NULL,avatar_pending_version_id=NULL,avatar_submission_state='',nickname_submission_state='',nickname_pending_id=NULL,nickname_pending_value=NULL,nickname_submitted_at=NULL,visibility=$3,group_card_consent=$4,revision=revision+1 WHERE issuer=$1 AND subject=$2 RETURNING revision`, who.Issuer, who.Subject, visibility, consent, now).Scan(&rev); e != nil {
+			closedRow, err := q.MarkProfileClosed(ctx, db.MarkProfileClosedParams{
+				Issuer:           who.Issuer,
+				Subject:          who.Subject,
+				Visibility:       visibility,
+				GroupCardConsent: consent,
+				ClosedAccountAt:  pgTime(now),
+			})
+			if err != nil {
 				return out, p.ErrUnavailable
 			}
-			if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.events(issuer,subject,revision,kind,created_at) VALUES($1,$2,$3,'closed',$4)`, who.Issuer, who.Subject, rev, now); e != nil {
+			closedPublicID = closedRow.PublicID
+			closedRev = closedRow.Revision
+			if err = q.InsertProfileEventAt(ctx, db.InsertProfileEventAtParams{
+				Issuer:    who.Issuer,
+				Subject:   who.Subject,
+				Revision:  closedRow.Revision,
+				Kind:      "closed",
+				CreatedAt: pgTime(now),
+			}); err != nil {
 				return out, p.ErrUnavailable
 			}
 		} else {
-			if _, e = tx.ExecContext(ctx, `UPDATE profiles.profiles SET account_state=$3 WHERE issuer=$1 AND subject=$2`, who.Issuer, who.Subject, out.State); e != nil {
+			if err = q.UpdateProfileAccountState(ctx, db.UpdateProfileAccountStateParams{
+				Issuer:       who.Issuer,
+				Subject:      who.Subject,
+				AccountState: out.State,
+			}); err != nil {
 				return out, p.ErrUnavailable
 			}
 		}
 	}
 	raw, _ := json.Marshal(out)
-	if _, e = tx.ExecContext(ctx, `UPDATE profiles.closures SET state=$2,result=$3,updated_at=$4,processing_until=NULL,processing_lease_id=NULL WHERE id=$1`, id, out.State, raw, now); e != nil {
+	if err = q.UpdateClosureAdvance(ctx, db.UpdateClosureAdvanceParams{
+		ID:        id,
+		State:     out.State,
+		Result:    raw,
+		UpdatedAt: pgTime(now),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
 	if out.State == "closed" {
-		if _, e = tx.ExecContext(ctx, `SELECT profiles.erase_closed_account_requests($1,$2)`, who.Issuer, who.Subject); e != nil {
+		if err = q.EraseClosedAccountRequests(ctx, db.EraseClosedAccountRequestsParams{
+			OwnerIssuer:  who.Issuer,
+			OwnerSubject: who.Subject,
+		}); err != nil {
 			return out, p.ErrUnavailable
 		}
 		if r.captureClosureCompletions {
-			if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.closure_completions(closure_id,issuer,subject,completed_at) VALUES($1,$2,$3,$4)`, id, who.Issuer, who.Subject, now); e != nil {
+			if err = q.InsertClosureCompletion(ctx, db.InsertClosureCompletionParams{
+				ClosureID:   id,
+				Issuer:      who.Issuer,
+				Subject:     who.Subject,
+				CompletedAt: pgTime(now),
+			}); err != nil {
 				return out, p.ErrUnavailable
 			}
 		}
+		if err = r.enqueueProfileEvent(ctx, tx, "profiles.account.closed", closedPublicID, closedRev, map[string]any{
+			"public_id":  closedPublicID,
+			"closure_id": id,
+			"revision":   closedRev,
+		}); err != nil {
+			return out, p.ErrUnavailable
+		}
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO profiles.closure_events(closure_id,action,actor_issuer,actor_subject,created_at) VALUES($1,$2,$3,$4,$5)`, id, steps[step]+":"+blocker, actor.Issuer, actor.Subject, now); e != nil {
+	if err = q.InsertClosureEvent(ctx, db.InsertClosureEventParams{
+		ClosureID:    id,
+		Action:       steps[step] + ":" + blocker,
+		ActorIssuer:  actor.Issuer,
+		ActorSubject: actor.Subject,
+		CreatedAt:    pgTime(now),
+	}); err != nil {
 		return out, p.ErrUnavailable
 	}
-	if e = tx.Commit(); e != nil {
+	if err = tx.Commit(ctx); err != nil {
 		return out, p.ErrUnavailable
 	}
 	return out, nil
