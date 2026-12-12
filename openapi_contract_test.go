@@ -1,19 +1,29 @@
 package profiles_test
 
 import (
-	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/StuHelper/stuhelper-platform/transport"
 	p "github.com/StuHelper/stuhelper-profiles"
 	"github.com/StuHelper/stuhelper-profiles/sdk"
 	"github.com/google/uuid"
-	"io"
-	"net/http"
-	"strings"
-	"testing"
 )
 
 func TestOpenAPIWriteCSRFAndErrorResponses(t *testing.T) {
+	type schema struct {
+		Ref        string         `json:"$ref"`
+		Required   []string       `json:"required"`
+		Properties map[string]any `json:"properties"`
+	}
 	var doc struct {
+		Components struct {
+			Schemas map[string]schema `json:"schemas"`
+		} `json:"components"`
 		Paths map[string]map[string]struct {
 			OperationID string `json:"operationId"`
 			Security    []map[string][]string
@@ -24,11 +34,7 @@ func TestOpenAPIWriteCSRFAndErrorResponses(t *testing.T) {
 			} `json:"parameters"`
 			Responses map[string]struct {
 				Content map[string]struct {
-					Schema struct {
-						Ref        string         `json:"$ref"`
-						Required   []string       `json:"required"`
-						Properties map[string]any `json:"properties"`
-					} `json:"schema"`
+					Schema schema `json:"schema"`
 				} `json:"content"`
 			} `json:"responses"`
 		} `json:"paths"`
@@ -74,10 +80,23 @@ func TestOpenAPIWriteCSRFAndErrorResponses(t *testing.T) {
 				}
 			}
 			for status, resp := range op.Responses {
-				if status == "400" || status == "401" || status == "403" || status == "404" || status == "429" || status == "503" {
-					media, ok := resp.Content["application/json"]
-					if !ok || media.Schema.Ref != "#/components/schemas/Error" {
-						t.Fatalf("%s %s (%s) status %s missing Error schema ref: got %q", upper, route, op.OperationID, status, media.Schema.Ref)
+				if !strings.HasPrefix(status, "4") && !strings.HasPrefix(status, "5") {
+					continue
+				}
+				media, ok := resp.Content["application/problem+json"]
+				if !ok || len(resp.Content) != 1 {
+					t.Fatalf("%s %s status %s must use application/problem+json", upper, route, status)
+				}
+				problem := media.Schema
+				if status != "409" && problem.Ref != "#/components/schemas/Error" {
+					t.Fatalf("%s %s status %s missing Error schema ref: got %q", upper, route, status, problem.Ref)
+				}
+				if problem.Ref != "" {
+					problem = doc.Components.Schemas[strings.TrimPrefix(problem.Ref, "#/components/schemas/")]
+				}
+				for _, field := range []string{"type", "title", "status", "code", "request_id"} {
+					if problem.Properties[field] == nil || !slices.Contains(problem.Required, field) {
+						t.Fatalf("%s %s status %s missing required problem field %s", upper, route, status, field)
 					}
 				}
 			}
@@ -122,28 +141,30 @@ func TestOpenAPIWriteCSRFAndErrorResponses(t *testing.T) {
 		t.Fatalf("processClosure headers missing: %v", req3.Header)
 	}
 
-	// Verify generated response parsers decode JSON Error payloads on 404/429/503.
-	jsonResp := func(status int, code string) *http.Response {
-		return &http.Response{
-			StatusCode: status,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(bytes.NewBufferString(`{"code":"` + code + `"}`)),
-		}
+	// Decode the same problem responses written by HTTP handlers.
+	problemResponse := func(status int, code string) *http.Response {
+		w := httptest.NewRecorder()
+		transport.WriteProblemJSON(w, httptest.NewRequest(http.MethodGet, "/", nil), status, map[string]string{"code": code})
+		return w.Result()
 	}
-	pub404, err := sdk.ParseGetPublicProfileResponse(jsonResp(404, "profile_not_found"))
-	if err != nil || pub404.JSON404 == nil || pub404.JSON404.Code != "profile_not_found" {
+	validProblem := func(problem *sdk.Error, status int, code string) bool {
+		return problem != nil && problem.Status == status && problem.Code == code &&
+			problem.Title != "" && problem.Type != "" && problem.RequestId != ""
+	}
+	pub404, err := sdk.ParseGetPublicProfileResponse(problemResponse(404, "profile_not_found"))
+	if err != nil || !validProblem(pub404.ApplicationproblemJSON404, 404, "profile_not_found") {
 		t.Fatalf("getPublicProfile 404 not parsed: %+v err=%v", pub404, err)
 	}
-	pub429, err := sdk.ParseGetPublicProfileResponse(jsonResp(429, "rate_limited"))
-	if err != nil || pub429.JSON429 == nil || pub429.JSON429.Code != "rate_limited" {
+	pub429, err := sdk.ParseGetPublicProfileResponse(problemResponse(429, "rate_limited"))
+	if err != nil || !validProblem(pub429.ApplicationproblemJSON429, 429, "rate_limited") {
 		t.Fatalf("getPublicProfile 429 not parsed: %+v err=%v", pub429, err)
 	}
-	pub503, err := sdk.ParseGetPublicProfileResponse(jsonResp(503, "unavailable"))
-	if err != nil || pub503.JSON503 == nil || pub503.JSON503.Code != "unavailable" {
+	pub503, err := sdk.ParseGetPublicProfileResponse(problemResponse(503, "unavailable"))
+	if err != nil || !validProblem(pub503.ApplicationproblemJSON503, 503, "unavailable") {
 		t.Fatalf("getPublicProfile 503 not parsed: %+v err=%v", pub503, err)
 	}
-	own404, err := sdk.ParseGetOwnClosureResponse(jsonResp(404, "closure_not_found"))
-	if err != nil || own404.JSON404 == nil || own404.JSON404.Code != "closure_not_found" {
+	own404, err := sdk.ParseGetOwnClosureResponse(problemResponse(404, "closure_not_found"))
+	if err != nil || !validProblem(own404.ApplicationproblemJSON404, 404, "closure_not_found") {
 		t.Fatalf("getOwnClosure 404 not parsed: %+v err=%v", own404, err)
 	}
 }

@@ -181,6 +181,10 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 	if _, e = s.Public(ctx, profile.ID); !errors.Is(e, p.ErrNotFound) {
 		t.Fatal("closed public profile", e)
 	}
+	pending, err := s.ProcessDueClosures(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].State != "processing" || pending[0].Blocker != "authorizations_unavailable" {
+		t.Fatal("retry must retain an unresolved blocker", pending, err)
+	}
 	f.blocked = "content"
 	f.skipped = []string{"reviews"}
 	v, e = s.ProcessClosure(ctx, admin, "process", v.ID)
@@ -211,6 +215,10 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 		if e != nil {
 			t.Fatal(e)
 		}
+	}
+	closedPage, err := s.Public(ctx, profile.ID)
+	if err != nil || closedPage.Nickname != "已注销用户" || closedPage.Bio != "" || closedPage.AvatarVersionID != "" || len(closedPage.Affiliations) != 0 {
+		t.Fatalf("expected a minimal closed page: %+v %v", closedPage, err)
 	}
 	for _, step := range []string{"assets", "sessions", "authorizations", "content"} {
 		if f.effects[step] != 1 {
@@ -330,5 +338,13 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 	}
 	if f.effects["assets"] != 1 || f.effects["authorizations"] != 1 {
 		t.Fatal("repeated completed step", f.effects)
+	}
+}
+
+func TestClosureNameReservation(t *testing.T) {
+	for _, name := range []string{"已注销用户", "已注销用户#1234", "已注销用户０００１", "已注销用户＃ 123"} {
+		if !errors.Is(p.ValidateNickname(name), p.ErrInput) {
+			t.Errorf("accepted %q", name)
+		}
 	}
 }

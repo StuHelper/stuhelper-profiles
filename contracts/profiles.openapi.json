@@ -22,7 +22,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -32,7 +32,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -42,7 +42,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -52,7 +52,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -62,7 +62,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -92,7 +92,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -102,7 +102,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -112,7 +112,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -122,12 +122,16 @@
           "409": {
             "description": "Revision or idempotency conflict. Current profile lets the caller choose how to resolve it.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "required": [
                     "code",
-                    "current"
+                    "current",
+                    "type",
+                    "title",
+                    "status",
+                    "request_id"
                   ],
                   "properties": {
                     "code": {
@@ -135,6 +139,24 @@
                     },
                     "current": {
                       "$ref": "#/components/schemas/Profile"
+                    },
+                    "type": {
+                      "type": "string",
+                      "format": "uri-reference"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   }
                 }
@@ -144,7 +166,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -154,7 +176,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -216,7 +238,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -226,7 +248,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -236,7 +258,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -246,7 +268,7 @@
           "404": {
             "description": "Owner-uploaded avatar version unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -256,12 +278,16 @@
           "409": {
             "description": "Revision or idempotency conflict. Current profile lets the caller choose how to resolve it.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "required": [
                     "code",
-                    "current"
+                    "current",
+                    "type",
+                    "title",
+                    "status",
+                    "request_id"
                   ],
                   "properties": {
                     "code": {
@@ -269,6 +295,24 @@
                     },
                     "current": {
                       "$ref": "#/components/schemas/Profile"
+                    },
+                    "type": {
+                      "type": "string",
+                      "format": "uri-reference"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   }
                 }
@@ -278,7 +322,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -288,7 +332,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -351,7 +395,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -361,7 +405,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -371,7 +415,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -381,7 +425,7 @@
           "404": {
             "description": "Missing, expired, or unavailable QQ profile offer for the current account and session",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -391,12 +435,16 @@
           "409": {
             "description": "Revision or idempotency conflict. Current profile lets the caller choose how to resolve it.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "required": [
                     "code",
-                    "current"
+                    "current",
+                    "type",
+                    "title",
+                    "status",
+                    "request_id"
                   ],
                   "properties": {
                     "code": {
@@ -404,6 +452,24 @@
                     },
                     "current": {
                       "$ref": "#/components/schemas/Profile"
+                    },
+                    "type": {
+                      "type": "string",
+                      "format": "uri-reference"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   }
                 }
@@ -413,7 +479,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -423,7 +489,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -512,7 +578,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -522,7 +588,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -532,7 +598,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -542,7 +608,7 @@
           "404": {
             "description": "Profile not found",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -552,7 +618,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -562,7 +628,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -655,7 +721,7 @@
           "404": {
             "description": "Profile unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -665,7 +731,7 @@
           "429": {
             "description": "请求过于频繁，稍后重试",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -675,7 +741,7 @@
           "503": {
             "description": "Database unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -698,6 +764,14 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -723,12 +797,24 @@
                   "format": "binary"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "404": {
             "description": "Profile or current avatar unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -738,7 +824,7 @@
           "429": {
             "description": "Too many requests",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -756,9 +842,24 @@
           "503": {
             "description": "Profiles or media temporarily unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The authorized representation has not changed.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -788,7 +889,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -798,7 +899,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -808,7 +909,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -818,7 +919,7 @@
           "404": {
             "description": "No matching closure",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -828,7 +929,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -838,7 +939,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -869,7 +970,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -879,7 +980,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -889,7 +990,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -899,7 +1000,7 @@
           "404": {
             "description": "No matching closure",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -909,7 +1010,7 @@
           "409": {
             "description": "Revision or idempotency conflict",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -919,7 +1020,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -929,7 +1030,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -992,7 +1093,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1002,7 +1103,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1012,7 +1113,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1022,7 +1123,7 @@
           "404": {
             "description": "No matching closure",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1032,7 +1133,7 @@
           "409": {
             "description": "Revision or idempotency conflict",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1042,7 +1143,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1052,7 +1153,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1114,7 +1215,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1124,7 +1225,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1134,7 +1235,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1144,7 +1245,7 @@
           "404": {
             "description": "No matching closure",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1154,7 +1255,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1164,7 +1265,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1208,7 +1309,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1218,7 +1319,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1228,7 +1329,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1238,7 +1339,7 @@
           "404": {
             "description": "No matching closure",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1248,7 +1349,7 @@
           "409": {
             "description": "Revision or idempotency conflict",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1258,7 +1359,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1268,7 +1369,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1330,7 +1431,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1340,7 +1441,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1350,7 +1451,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1360,7 +1461,7 @@
           "404": {
             "description": "No matching closure",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1370,7 +1471,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1380,7 +1481,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1471,7 +1572,7 @@
           "400": {
             "description": "Invalid closure filter or cursor",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1481,7 +1582,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1491,7 +1592,7 @@
           "403": {
             "description": "Missing separate closure audit read permission",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1501,7 +1602,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1511,7 +1612,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1565,12 +1666,24 @@
                   "$ref": "#/components/schemas/ProfileScreeningSettings"
                 }
               }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1580,7 +1693,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1590,7 +1703,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1600,7 +1713,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1610,9 +1723,24 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The authorized representation has not changed.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1621,6 +1749,16 @@
         "security": [
           {
             "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       },
@@ -1640,7 +1778,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1650,7 +1788,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1660,7 +1798,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1670,12 +1808,16 @@
           "409": {
             "description": "Configuration revision or idempotency conflict. Current settings let the caller resolve a concurrent update.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "type": "object",
                   "required": [
                     "code",
-                    "current"
+                    "current",
+                    "type",
+                    "title",
+                    "status",
+                    "request_id"
                   ],
                   "properties": {
                     "code": {
@@ -1683,6 +1825,24 @@
                     },
                     "current": {
                       "$ref": "#/components/schemas/ProfileScreeningSettings"
+                    },
+                    "type": {
+                      "type": "string",
+                      "format": "uri-reference"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer",
+                      "minimum": 400,
+                      "maximum": 599
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   }
                 }
@@ -1692,7 +1852,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1702,7 +1862,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1764,7 +1924,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1774,7 +1934,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1784,7 +1944,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1794,7 +1954,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1804,7 +1964,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1856,7 +2016,7 @@
           "400": {
             "description": "Invalid input",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1866,7 +2026,7 @@
           "401": {
             "description": "Unauthenticated",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1876,7 +2036,7 @@
           "403": {
             "description": "Forbidden or invalid CSRF",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1886,7 +2046,7 @@
           "404": {
             "description": "Nickname proposal unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1896,7 +2056,7 @@
           "409": {
             "description": "Proposal no longer pending or idempotency conflict",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1906,7 +2066,7 @@
           "429": {
             "description": "Capacity exceeded",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -1916,7 +2076,7 @@
           "503": {
             "description": "Dependency unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2055,7 +2215,7 @@
           "400": {
             "description": "Invalid lookup parameter",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2066,11 +2226,6 @@
             "description": "Access denied or Guard challenge required (application/problem+json with subcode=challenge_required).",
             "content": {
               "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GuardProblem"
-                }
-              },
-              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2091,11 +2246,6 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GuardProblem"
-                }
-              },
-              "application/json": {
-                "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
               }
@@ -2104,7 +2254,7 @@
           "503": {
             "description": "Service unavailable",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 }
@@ -2186,7 +2336,11 @@
       "Error": {
         "type": "object",
         "required": [
-          "code"
+          "code",
+          "type",
+          "title",
+          "status",
+          "request_id"
         ],
         "properties": {
           "code": {
@@ -2199,6 +2353,76 @@
           "reason": {
             "type": "string",
             "description": "Optional stable validation reason code for localized field messages."
+          },
+          "type": {
+            "type": "string",
+            "format": "uri-reference"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 400,
+            "maximum": 599
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "subcode": {
+            "type": "string"
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "retry_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "challenge": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "nonce",
+              "provider",
+              "level",
+              "captcha_app_id",
+              "category",
+              "expires_at"
+            ],
+            "properties": {
+              "nonce": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "tencent_captcha"
+                ]
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "L1",
+                  "L2",
+                  "L3"
+                ]
+              },
+              "captcha_app_id": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
           }
         }
       },

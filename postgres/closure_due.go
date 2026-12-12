@@ -21,7 +21,7 @@ func (r *Repository) DueClosures(ctx context.Context, now time.Time, limit int) 
 	return closures, nil
 }
 
-// RunnableClosures excludes cases already assigned to the administrator queue
+// RunnableClosures excludes cases that require a manual decision
 // and requests with a live processing lease on another process.
 func (r *Repository) RunnableClosures(ctx context.Context, now time.Time, after p.ClosureWorkCursor, limit int) ([]p.ClosureWorkCursor, error) {
 	rows, err := r.dueClosures(ctx, now, after, limit, true)
@@ -58,7 +58,7 @@ func (r *Repository) dueClosures(ctx context.Context, now time.Time, after p.Clo
 			From("profiles.closures").
 			Where(sq.Expr("(state IN ('awaiting_assets','processing') OR (state = 'cooling' AND created_at <= ?))", cutoff))
 		if automatic {
-			sb = sb.Where(sq.Expr("COALESCE(result->>'blocker', '') IN ('','background_processing') AND (processing_until IS NULL OR processing_until <= clock_timestamp())"))
+			sb = sb.Where(sq.Expr("COALESCE(result->>'blocker', '') = ANY(?::text[]) AND (processing_until IS NULL OR processing_until <= clock_timestamp())", p.AutomaticClosureBlockers()))
 		}
 		if cursor != (p.ClosureWorkCursor{}) {
 			sb = sb.Where(sq.Expr("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.ID))

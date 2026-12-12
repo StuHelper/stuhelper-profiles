@@ -167,6 +167,10 @@ func (r *Repository) Public(ctx context.Context, id string) (p.PublicRecord, err
 	if err != nil {
 		return p.PublicRecord{}, p.ErrUnavailable
 	}
+	if row.AccountState == "closed" {
+		// The old public URL is a tombstone, never a lookup for the new display alias.
+		return p.PublicRecord{Profile: p.Profile{ID: row.PublicID, Revision: row.Revision, Nickname: "已注销用户"}}, nil
+	}
 	v, err := decodeProfileFields(row.PublicID, row.Nickname, row.Revision, row.Bio, row.Visibility, row.GroupCardConsent, row.AvatarVersionID)
 	if err != nil {
 		return p.PublicRecord{}, err
