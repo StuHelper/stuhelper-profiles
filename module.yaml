@@ -85,6 +85,7 @@ scenario_tests:
     - validation_test.go#TestBioCRLFNormalizationAndFieldValidationReasons
     - preview_test.go#TestOwnProfileDraftPreviewWithoutDatabaseMutation
   PC-07:
+    - closure_test.go#TestClosureNameReservation
     - capability_test.go#TestClosureOptionalDependenciesDeclaredInManifest
     - closure_test.go#TestClosurePersistsSkipsForEveryStep
     - closure_test.go#TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery

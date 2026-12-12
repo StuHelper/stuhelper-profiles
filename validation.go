@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"errors"
+	"github.com/StuHelper/stuhelper-platform/account"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,7 +36,7 @@ func NormalizeBio(bio string) string {
 }
 
 func ValidateNickname(name string) error {
-	if !utf8.ValidString(name) {
+	if name == "已注销用户" || account.ReservedNickname(name) || !utf8.ValidString(name) {
 		return inputError("nickname", "nickname_invalid_char")
 	}
 	if name == "" {

@@ -37,15 +37,15 @@ WHERE issuer = $1 AND subject = $2
 FOR UPDATE;
 
 -- name: GetPublicProfile :one
-SELECT issuer, subject, public_id, nickname, revision, bio, visibility, group_card_consent,
+SELECT account_state, issuer, subject, public_id, nickname, revision, bio, visibility, group_card_consent,
  COALESCE(avatar_version_id, '')::text AS avatar_version_id
 FROM profiles.profiles
-WHERE public_id = $1 AND nickname <> '' AND account_state = 'active';
+WHERE public_id = $1 AND ((nickname <> '' AND account_state = 'active') OR account_state = 'closed');
 
 -- name: GetPublicProfileRevision :one
 SELECT revision
 FROM profiles.profiles
-WHERE public_id = $1 AND nickname <> '' AND account_state = 'active';
+WHERE public_id = $1 AND ((nickname <> '' AND account_state = 'active') OR account_state = 'closed');
 
 -- name: EnsureProfileInsert :execrows
 INSERT INTO profiles.profiles (

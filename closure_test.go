@@ -212,6 +212,10 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 			t.Fatal(e)
 		}
 	}
+	closedPage, err := s.Public(ctx, profile.ID)
+	if err != nil || closedPage.Nickname != "已注销用户" || closedPage.Bio != "" || closedPage.AvatarVersionID != "" || len(closedPage.Affiliations) != 0 {
+		t.Fatalf("expected a minimal closed page: %+v %v", closedPage, err)
+	}
 	for _, step := range []string{"assets", "sessions", "authorizations", "content"} {
 		if f.effects[step] != 1 {
 			t.Fatalf("duplicate %s: %v", step, f.effects)
@@ -330,5 +334,13 @@ func TestClosurePersistsSkipsForEveryStep(t *testing.T) {
 	}
 	if f.effects["assets"] != 1 || f.effects["authorizations"] != 1 {
 		t.Fatal("repeated completed step", f.effects)
+	}
+}
+
+func TestClosureNameReservation(t *testing.T) {
+	for _, name := range []string{"已注销用户", "已注销用户#1234", "已注销用户０００１", "已注销用户＃ 123"} {
+		if !errors.Is(p.ValidateNickname(name), p.ErrInput) {
+			t.Errorf("accepted %q", name)
+		}
 	}
 }

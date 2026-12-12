@@ -332,13 +332,14 @@ func (q *Queries) GetProfileRequestSince(ctx context.Context, arg GetProfileRequ
 }
 
 const getPublicProfile = `-- name: GetPublicProfile :one
-SELECT issuer, subject, public_id, nickname, revision, bio, visibility, group_card_consent,
+SELECT account_state, issuer, subject, public_id, nickname, revision, bio, visibility, group_card_consent,
  COALESCE(avatar_version_id, '')::text AS avatar_version_id
 FROM profiles.profiles
-WHERE public_id = $1 AND nickname <> '' AND account_state = 'active'
+WHERE public_id = $1 AND ((nickname <> '' AND account_state = 'active') OR account_state = 'closed')
 `
 
 type GetPublicProfileRow struct {
+	AccountState     string
 	Issuer           string
 	Subject          string
 	PublicID         string
@@ -354,6 +355,7 @@ func (q *Queries) GetPublicProfile(ctx context.Context, publicID string) (GetPub
 	row := q.db.QueryRow(ctx, getPublicProfile, publicID)
 	var i GetPublicProfileRow
 	err := row.Scan(
+		&i.AccountState,
 		&i.Issuer,
 		&i.Subject,
 		&i.PublicID,
@@ -370,7 +372,7 @@ func (q *Queries) GetPublicProfile(ctx context.Context, publicID string) (GetPub
 const getPublicProfileRevision = `-- name: GetPublicProfileRevision :one
 SELECT revision
 FROM profiles.profiles
-WHERE public_id = $1 AND nickname <> '' AND account_state = 'active'
+WHERE public_id = $1 AND ((nickname <> '' AND account_state = 'active') OR account_state = 'closed')
 `
 
 func (q *Queries) GetPublicProfileRevision(ctx context.Context, publicID string) (int64, error) {
