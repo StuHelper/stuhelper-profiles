@@ -73,6 +73,7 @@ scenario_tests:
     - retention_test.go#TestRetentionCleanupIdempotencyAndCompletedClosures
   PC-05:
     - public_test.go#TestPublicProfileDefaultsUnicodeCompletionAndVisibility
+    - public_cache_test.go#TestProfileValidatorMatchesLoadedVersion
     - validation_boundary_test.go#TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety
     - preview_test.go#TestOwnProfileDraftPreviewWithoutDatabaseMutation
     - public_batch_test.go#TestPublicBatchAndIDsEliminateNPlusOneAndEnforceVisibility
@@ -80,6 +81,7 @@ scenario_tests:
     - avatar_public_test.go#TestPublicAvatarRequiresPublishedProfileAndActiveVersion
   PC-10:
     - public_test.go#TestPublicProfileDefaultsUnicodeCompletionAndVisibility
+    - public_cache_test.go#TestProfileValidatorMatchesLoadedVersion
     - validation_test.go#TestBioCRLFNormalizationAndFieldValidationReasons
     - preview_test.go#TestOwnProfileDraftPreviewWithoutDatabaseMutation
   PC-07:

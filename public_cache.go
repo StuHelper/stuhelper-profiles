@@ -102,6 +102,10 @@ func (s *Service) getPublicRecordCached(ctx context.Context, id string) (PublicR
 		hasLiveRev = true
 		cacheKey = id + ":" + strconv.FormatInt(rev, 10)
 	}
+	return s.loadPublicRecord(ctx, id, cacheKey, expectedRev, hasLiveRev)
+}
+
+func (s *Service) loadPublicRecord(ctx context.Context, id, cacheKey string, expectedRev int64, hasLiveRev bool) (PublicRecord, error) {
 	rec, err := s.publicRecordCache.Get(ctx, cacheKey, func(loadCtx context.Context) (PublicRecord, error) {
 		loaded, loadErr := s.repo.Public(loadCtx, id)
 		if loadErr != nil {
@@ -281,7 +285,7 @@ func (s *Service) publicProfileEncoded(ctx context.Context, id string) (transpor
 		cacheKey = id + ":" + strconv.FormatInt(rev, 10)
 	}
 	payload, err := s.publicPayloadCache.Get(ctx, cacheKey, func(loadCtx context.Context) (transport.EncodedPayload, error) {
-		record, err := s.getPublicRecordCached(loadCtx, id)
+		record, err := s.loadPublicRecord(loadCtx, id, cacheKey, expectedRev, hasLiveRev)
 		if err != nil {
 			return transport.EncodedPayload{}, err
 		}
@@ -319,21 +323,6 @@ func (s *Service) ServePublicProfile(w http.ResponseWriter, r *http.Request, sco
 	if !validUUID(id) {
 		return ErrNotFound
 	}
-	if s.Facts == nil {
-		if revReader, ok := s.repo.(PublicRevisionReader); ok {
-			rev, err := revReader.PublicRevision(r.Context(), id)
-			if err != nil {
-				return err
-			}
-			return transport.RespondConditionalRevision(w, r, scopeVary, strconv.FormatInt(rev, 10), false, func() (any, error) {
-				record, err := s.getPublicRecordCached(r.Context(), id)
-				if err != nil {
-					return nil, err
-				}
-				return basePublicProfile(record.Profile), nil
-			})
-		}
-	}
 	payload, err := s.publicProfileEncoded(r.Context(), id)
 	if err != nil {
 		return err
@@ -344,31 +333,14 @@ func (s *Service) ServePublicProfile(w http.ResponseWriter, r *http.Request, sco
 
 // ServeLookupPublicProfiles writes a conditional HTTP response for GET /api/v1/profiles/lookup
 // after the caller has already performed live authentication, authorization, and guard checks.
-// When the repository supports live revision checks, matching If-None-Match requests return 304
-// without loading profile details or marshaling JSON.
+// The loaded snapshot supplies both the validator and bytes, even when
+// a revision changes after probing the cache key.
 func (s *Service) ServeLookupPublicProfiles(w http.ResponseWriter, r *http.Request, scopeVary string, ids []string) error {
-	unique, err := normalizeLookupIDs(ids)
+	payload, err := s.LookupPublicProfilesEncoded(r.Context(), ids)
 	if err != nil {
 		return err
 	}
-	liveDigest, hasLiveRev, err := s.liveLookupRevisionDigest(r.Context(), unique)
-	if err != nil {
-		return err
-	}
-	if hasLiveRev {
-		return transport.RespondConditionalRevision(w, r, scopeVary, liveDigest, false, func() (any, error) {
-			entry, err := s.lookupPublicProfilesCached(r.Context(), unique, liveDigest)
-			if err != nil {
-				return nil, err
-			}
-			return json.RawMessage(entry.payload.RawJSON), nil
-		})
-	}
-	entry, err := s.lookupPublicProfilesCached(r.Context(), unique, liveDigest)
-	if err != nil {
-		return err
-	}
-	transport.RespondConditionalBytes(w, r, scopeVary, false, entry.payload)
+	transport.RespondConditionalBytes(w, r, scopeVary, false, payload)
 	return nil
 }
 

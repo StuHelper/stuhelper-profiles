@@ -265,3 +265,49 @@ func TestPublicCacheL3SingleflightAndConditionalETag(t *testing.T) {
 		t.Fatalf("ServePublicProfile 304 should not hit DB again: publicCalls=%d", repo.publicCalls.Load())
 	}
 }
+
+type changingRevisionRepo struct {
+	*countingPublicRepo
+	calls int
+}
+
+func (r *changingRevisionRepo) PublicRevision(context.Context, string) (int64, error) {
+	r.calls++
+	if r.calls == 1 {
+		return 1, nil
+	}
+	return 2, nil
+}
+func (r *changingRevisionRepo) PublicRevisionsByIDs(ctx context.Context, ids []string) (map[string]int64, error) {
+	v, err := r.PublicRevision(ctx, ids[0])
+	return map[string]int64{ids[0]: v}, err
+}
+
+func TestProfileValidatorMatchesLoadedVersion(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	for _, batch := range []bool{false, true} {
+		repo := &changingRevisionRepo{countingPublicRepo: &countingPublicRepo{profiles: map[p.Principal]p.Profile{{Issuer: "https://issuer.invalid", Subject: "owner"}: {ID: id, Nickname: "Updated", Revision: 2, Visibility: p.DefaultVisibility()}}}}
+		svc, err := p.New(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func() *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", "/", nil)
+			var e error
+			if batch {
+				e = svc.ServeLookupPublicProfiles(w, req, "lookup", []string{id})
+			} else {
+				e = svc.ServePublicProfile(w, req, "single", id)
+			}
+			if e != nil || w.Code != 200 {
+				t.Fatal(e, w.Code)
+			}
+			return w
+		}
+		a, b := read(), read()
+		if a.Body.String() != b.Body.String() || a.Header().Get("ETag") != b.Header().Get("ETag") || repo.calls != 2 {
+			t.Errorf("batch=%v: expected stable body and tag with two revision reads, got same body=%v same tag=%v reads=%d", batch, a.Body.String() == b.Body.String(), a.Header().Get("ETag") == b.Header().Get("ETag"), repo.calls)
+		}
+	}
+}
