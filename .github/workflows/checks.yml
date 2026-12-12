@@ -18,12 +18,14 @@ jobs:
     env:
       LEFTHOOK: '0'
       GOWORK: 'off'
+      DOCS_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+      CONTRACT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: StuHelper/stuhelper-tooling/actions/setup@v0.1.10
+      - uses: StuHelper/stuhelper-tooling/actions/setup@v0.1.20
         with:
           go-version-file: .go-version
       - name: Install locked tools and PostgreSQL

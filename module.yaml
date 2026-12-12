@@ -72,6 +72,7 @@ scenario_tests:
     - validation_boundary_test.go#TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety
     - retention_test.go#TestRetentionCleanupIdempotencyAndCompletedClosures
   PC-05:
+    - openapi_contract_test.go#TestOpenAPIWriteCSRFAndErrorResponses
     - public_test.go#TestPublicProfileDefaultsUnicodeCompletionAndVisibility
     - public_cache_test.go#TestProfileValidatorMatchesLoadedVersion
     - validation_boundary_test.go#TestInputEncodingUUIDIdempotencyGroupCardAndBioSafety
