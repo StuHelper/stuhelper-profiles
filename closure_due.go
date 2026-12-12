@@ -99,7 +99,7 @@ func (s *Service) DueClosures(ctx context.Context, p Principal, limit int) ([]Cl
 
 // ProcessDueClosures is a trusted host maintenance port. It starts expired
 // requests and resumes interrupted work in order, using the existing closure
-// ID for durable effects. Blocked cases remain in the administrator queue.
+// ID for durable effects. Dependency failures stay visible while being retried.
 func (s *Service) ProcessDueClosures(ctx context.Context, limit int) ([]Closure, error) {
 	if limit < 1 || limit > 100 {
 		return nil, ErrInput

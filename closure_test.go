@@ -181,6 +181,10 @@ func TestClosureCoolingCancellationSettlementFailureAndConcurrentRecovery(t *tes
 	if _, e = s.Public(ctx, profile.ID); !errors.Is(e, p.ErrNotFound) {
 		t.Fatal("closed public profile", e)
 	}
+	pending, err := s.ProcessDueClosures(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].State != "processing" || pending[0].Blocker != "authorizations_unavailable" {
+		t.Fatal("retry must retain an unresolved blocker", pending, err)
+	}
 	f.blocked = "content"
 	f.skipped = []string{"reviews"}
 	v, e = s.ProcessClosure(ctx, admin, "process", v.ID)

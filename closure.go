@@ -37,8 +37,14 @@ type Closure struct {
 	PointsPolicy   string     `json:"points_policy"`
 }
 
+// AutomaticClosureBlockers lists steps that can be reconciled using the same
+// closure ID. Unsettled assets and operator decisions stay in the manual queue.
+func AutomaticClosureBlockers() []string {
+	return []string{"", closureBackgroundProcessing, "assets_unavailable", "sessions_unavailable", "authorizations_unavailable", "content_unavailable"}
+}
+
 func (v Closure) requiresManualProcessing() bool {
-	return v.Blocker != "" && v.Blocker != closureBackgroundProcessing
+	return !slices.Contains(AutomaticClosureBlockers(), v.Blocker)
 }
 
 type ClosureRecord struct {
